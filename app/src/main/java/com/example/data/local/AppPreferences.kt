@@ -59,8 +59,9 @@ data class UserSettings(
     val libraryViewMode: LibraryViewMode = LibraryViewMode.GRID,
     val preferredLanguage: String = "pt-br",
     val updateIntervalHours: Int = 12, // 0 = Manual, 3, 6, 12, 24
-    val updateWifiOnly: Boolean = true,
+    val updateWifiOnly: Boolean = false,
     val notificationsEnabled: Boolean = true,
+    val notificationPermissionRequested: Boolean = false,
     val maxConcurrentDownloads: Int = 2, // 1..5
     val downloadWifiOnly: Boolean = true,
     val preloadPageCount: Int = 2, // 0..5
@@ -107,6 +108,7 @@ class AppPreferences(private val context: Context) {
         val UPDATE_INTERVAL_HOURS = intPreferencesKey("update_interval_hours")
         val UPDATE_WIFI_ONLY = booleanPreferencesKey("update_wifi_only")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val NOTIFICATION_PERMISSION_REQUESTED = booleanPreferencesKey("notification_permission_requested")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
         val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         val PRELOAD_PAGE_COUNT = intPreferencesKey("preload_page_count")
@@ -150,8 +152,9 @@ class AppPreferences(private val context: Context) {
                 ?: LibraryViewMode.GRID,
             preferredLanguage = prefs[Keys.PREFERRED_LANGUAGE] ?: "pt-br",
             updateIntervalHours = prefs[Keys.UPDATE_INTERVAL_HOURS] ?: 12,
-            updateWifiOnly = prefs[Keys.UPDATE_WIFI_ONLY] ?: true,
+            updateWifiOnly = prefs[Keys.UPDATE_WIFI_ONLY] ?: false,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            notificationPermissionRequested = prefs[Keys.NOTIFICATION_PERMISSION_REQUESTED] ?: false,
             maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 5),
             downloadWifiOnly = prefs[Keys.DOWNLOAD_WIFI_ONLY] ?: true,
             preloadPageCount = (prefs[Keys.PRELOAD_PAGE_COUNT] ?: 2).coerceIn(0, 5),
@@ -202,6 +205,9 @@ class AppPreferences(private val context: Context) {
     suspend fun setUpdateIntervalHours(hours: Int) = edit { it[Keys.UPDATE_INTERVAL_HOURS] = hours }
     suspend fun setUpdateWifiOnly(enabled: Boolean) = edit { it[Keys.UPDATE_WIFI_ONLY] = enabled }
     suspend fun setNotificationsEnabled(enabled: Boolean) = edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    suspend fun setNotificationPermissionRequested(requested: Boolean) = edit {
+        it[Keys.NOTIFICATION_PERMISSION_REQUESTED] = requested
+    }
     suspend fun setMaxConcurrentDownloads(count: Int) = edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 5) }
     suspend fun setDownloadWifiOnly(enabled: Boolean) = edit { it[Keys.DOWNLOAD_WIFI_ONLY] = enabled }
     suspend fun setPreloadPageCount(count: Int) = edit { it[Keys.PRELOAD_PAGE_COUNT] = count.coerceIn(0, 5) }

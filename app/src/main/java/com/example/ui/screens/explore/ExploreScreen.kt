@@ -27,14 +27,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +72,7 @@ import com.example.data.sources.SourceManga
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaGridCard
 import com.example.ui.components.SourceErrorCard
+import com.example.ui.screens.settings.SourceManagerViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,24 +116,36 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             container.sourceRegistry.registeredSources.collectLatest { all ->
-                val active = all.filter { it.config.enabled }
+                val active = all.filter {
+                    it.config.enabled && it.config.id != SourceManagerViewModel.TEMPLATE_SOURCE_ID
+                }
+                val requestedFromDrawer = container.selectedExploreSourceId.value
                 val currentSelected = _uiState.value.selectedSourceId
-                val nextSelected = active.firstOrNull { it.config.id == currentSelected }?.config?.id
+                val nextSelected = active.firstOrNull { it.config.id == requestedFromDrawer }?.config?.id
+                    ?: active.firstOrNull { it.config.id == currentSelected }?.config?.id
                     ?: active.firstOrNull()?.config?.id
 
-                val shouldAutoLoad = _uiState.value.catalogItems.isEmpty() &&
+                val sourceChanged = nextSelected != null && nextSelected != currentSelected
+                val shouldAutoLoad = (sourceChanged || _uiState.value.catalogItems.isEmpty()) &&
                     !_uiState.value.isLoading &&
                     nextSelected != null
 
+                container.setSelectedExploreSourceId(nextSelected)
                 _uiState.update {
                     it.copy(
                         activeSources = active,
-                        selectedSourceId = nextSelected
+                        selectedSourceId = nextSelected,
+                        catalogItems = if (sourceChanged) emptyList() else it.catalogItems
                     )
                 }
                 if (shouldAutoLoad) {
                     loadCatalog(reset = true)
                 }
+            }
+        }
+        viewModelScope.launch {
+            container.exploreSourceRequests.collect { requestedSourceId ->
+                selectSource(requestedSourceId, forceCatalogMode = true)
             }
         }
     }
@@ -151,7 +163,11 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
 
     fun selectSource(sourceId: String, forceCatalogMode: Boolean = false) {
         val current = _uiState.value
-        if (!forceCatalogMode && current.selectedSourceId == sourceId) return
+        val alreadyOnTarget = current.selectedSourceId == sourceId &&
+            (!forceCatalogMode || current.mode == ExploreMode.CATALOG) &&
+            current.catalogItems.isNotEmpty()
+        if (alreadyOnTarget) return
+        container.setSelectedExploreSourceId(sourceId)
         val nextFeed = if (current.query.isBlank()) CatalogFeed.POPULAR else CatalogFeed.SEARCH
         _uiState.update {
             it.copy(
@@ -308,21 +324,40 @@ fun ExploreScreen(
     viewModel: ExploreViewModel,
     onOpenManga: (String) -> Unit,
     onOpenSourceManager: () -> Unit,
-    onOpenWebViewResolver: (url: String, title: String) -> Unit
+    onOpenWebViewResolver: (url: String, title: String) -> Unit,
+    onOpenDrawer: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showFilterSheet by remember { mutableStateOf(false) }
+    val selectedReg = state.activeSources.firstOrNull { it.config.id == state.selectedSourceId }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("open_drawer_button")
+                    ) {
+                        Icon(Icons.Default.Menu, contentDescription = "Abrir menu lateral")
+                    }
+                },
                 title = {
-                    Text(
-                        text = "Explorar",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Column {
+                        Text(
+                            text = "Explorar",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (selectedReg != null) {
+                            Text(
+                                text = "Fonte: ${selectedReg.config.name} (${selectedReg.config.language.uppercase()})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -424,25 +459,6 @@ fun ExploreScreen(
                     onPrimaryAction = onOpenSourceManager
                 )
             } else if (state.mode == ExploreMode.CATALOG) {
-                // Quick Source Picker strip
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(state.activeSources, key = { it.config.id }) { reg ->
-                        FilterChip(
-                            selected = state.selectedSourceId == reg.config.id,
-                            onClick = { viewModel.selectSource(reg.config.id) },
-                            label = { Text("${reg.config.name} (${reg.config.language})") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.testTag("source_chip_${reg.config.id}")
-                        )
-                    }
-                }
-
                 // Popular / Latest chips
                 Row(
                     modifier = Modifier
@@ -456,7 +472,6 @@ fun ExploreScreen(
                         label = { Text("Populares") },
                         modifier = Modifier.testTag("explore_tab_popular")
                     )
-                    val selectedReg = state.activeSources.firstOrNull { it.config.id == state.selectedSourceId }
                     if (selectedReg?.source?.supportsLatest == true) {
                         FilterChip(
                             selected = state.feed == CatalogFeed.LATEST,

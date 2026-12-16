@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,8 +48,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +79,7 @@ import com.example.data.local.ChapterEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.local.MangaEntity
 import com.example.data.network.HttpStatusException
+import com.example.data.repository.ChapterReadSnapshot
 import com.example.data.repository.GlobalSearchSection
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceManga
@@ -93,9 +98,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class DetailSnackbarEvent(
+    val message: String,
+    val undoSnapshot: List<ChapterReadSnapshot>? = null
+)
+
 data class MangaDetailUiState(
     val manga: MangaEntity? = null,
     val chapters: List<ChapterEntity> = emptyList(),
+    val readCount: Int = 0,
+    val totalCount: Int = 0,
     val activeDownloadStatuses: Map<String, DownloadStatus> = emptyMap(),
     val isSyncing: Boolean = false,
     val errorMessage: String? = null,
@@ -103,7 +115,10 @@ data class MangaDetailUiState(
     val sortDescending: Boolean = true,
     val isMigrating: Boolean = false,
     val migrationCandidates: List<GlobalSearchSection> = emptyList()
-)
+) {
+    val allChaptersRead: Boolean
+        get() = totalCount > 0 && readCount >= totalCount
+}
 
 class MangaDetailViewModel(
     private val container: AppContainer,
@@ -117,7 +132,7 @@ class MangaDetailViewModel(
     private val isMigrating = MutableStateFlow(false)
     private val migrationCandidates = MutableStateFlow<List<GlobalSearchSection>>(emptyList())
 
-    private val _events = MutableSharedFlow<String>()
+    private val _events = MutableSharedFlow<DetailSnackbarEvent>()
     val events = _events.asSharedFlow()
 
     val userAgent: String get() = container.networkClient.userAgent
@@ -125,10 +140,9 @@ class MangaDetailViewModel(
     val uiState: StateFlow<MangaDetailUiState> = combine(
         container.repository.observeManga(mangaId),
         container.repository.observeChapters(mangaId),
-        isSyncing,
-        errorMessage,
-        sortDesc
-    ) { manga, chapters, syncing, err, desc ->
+        container.repository.observeReadProgress(mangaId),
+        combine(isSyncing, errorMessage, sortDesc) { syncing, err, desc -> Triple(syncing, err, desc) }
+    ) { manga, chapters, progress, (syncing, err, desc) ->
         val sorted = if (desc) {
             chapters.sortedWith(compareByDescending<ChapterEntity> { it.chapterNumber }.thenByDescending { it.uploadedAt })
         } else {
@@ -137,6 +151,8 @@ class MangaDetailViewModel(
         MangaDetailUiState(
             manga = manga,
             chapters = sorted,
+            readCount = progress?.readCount ?: 0,
+            totalCount = progress?.totalCount ?: chapters.size,
             isSyncing = syncing,
             errorMessage = err,
             sortDescending = desc
@@ -194,7 +210,7 @@ class MangaDetailViewModel(
     fun toggleLibrary() {
         viewModelScope.launch {
             val added = container.repository.toggleLibrary(mangaId)
-            _events.emit(if (added) "Adicionado à Biblioteca!" else "Removido da Biblioteca.")
+            _events.emit(DetailSnackbarEvent(if (added) "Adicionado à Biblioteca!" else "Removido da Biblioteca."))
         }
     }
 
@@ -204,7 +220,28 @@ class MangaDetailViewModel(
 
     fun toggleChapterRead(chapter: ChapterEntity) {
         viewModelScope.launch {
-            container.repository.markChapterReadState(mangaId, chapter.id, !chapter.isRead)
+            container.repository.setChapterRead(mangaId, chapter.id, !chapter.isRead)
+        }
+    }
+
+    fun toggleMarkAllChaptersRead() {
+        val current = uiState.value
+        if (current.totalCount <= 0) return
+        val targetReadState = !current.allChaptersRead
+        viewModelScope.launch {
+            val snapshot = container.repository.markAllChaptersRead(mangaId, targetReadState)
+            val msg = if (targetReadState) {
+                "Todos os ${current.totalCount} capítulos marcados como lidos."
+            } else {
+                "Todos os capítulos desmarcados como não lidos."
+            }
+            _events.emit(DetailSnackbarEvent(message = msg, undoSnapshot = snapshot))
+        }
+    }
+
+    fun undoMarkAllChaptersRead(snapshot: List<ChapterReadSnapshot>) {
+        viewModelScope.launch {
+            container.repository.restoreChaptersReadState(mangaId, snapshot)
         }
     }
 
@@ -212,14 +249,14 @@ class MangaDetailViewModel(
         val manga = uiState.value.manga ?: return
         viewModelScope.launch {
             container.repository.enqueueChapterDownload(manga, chapter)
-            _events.emit("Na fila de download: ${chapter.title}")
+            _events.emit(DetailSnackbarEvent("Na fila de download: ${chapter.title}"))
         }
     }
 
     fun deleteDownloadedChapter(chapter: ChapterEntity) {
         viewModelScope.launch {
             container.repository.deleteDownloadedChapter(mangaId, chapter.id)
-            _events.emit("Download removido: ${chapter.title}")
+            _events.emit(DetailSnackbarEvent("Download removido: ${chapter.title}"))
         }
     }
 
@@ -230,12 +267,12 @@ class MangaDetailViewModel(
             .filter { !it.isRead && !it.isDownloaded }
             .take(count)
         if (targets.isEmpty()) {
-            viewModelScope.launch { _events.emit("Nenhum capítulo não lido para baixar.") }
+            viewModelScope.launch { _events.emit(DetailSnackbarEvent("Nenhum capítulo não lido para baixar.")) }
             return
         }
         viewModelScope.launch {
             targets.forEach { container.repository.enqueueChapterDownload(manga, it) }
-            _events.emit("${targets.size} capítulo(s) adicionados à fila de download.")
+            _events.emit(DetailSnackbarEvent("${targets.size} capítulo(s) adicionados à fila de download."))
         }
     }
 
@@ -261,10 +298,10 @@ class MangaDetailViewModel(
             val res = container.repository.migrateMangaSource(mangaId, target)
             isMigrating.value = false
             res.onSuccess { newId ->
-                _events.emit("Obra migrada preservando histórico e progresso!")
+                _events.emit(DetailSnackbarEvent("Obra migrada preservando histórico e progresso!"))
                 onMigrated(newId)
             }.onFailure { err ->
-                _events.emit(err.message ?: "Erro ao migrar obra.")
+                _events.emit(DetailSnackbarEvent(err.message ?: "Erro ao migrar obra."))
             }
         }
     }
@@ -294,7 +331,23 @@ fun MangaDetailScreen(
     var showMigrationDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        viewModel.events.collect { snackbarHostState.showSnackbar(it) }
+        viewModel.events.collect { event ->
+            val snapshot = event.undoSnapshot
+            if (snapshot != null) {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(
+                    message = event.message,
+                    actionLabel = "Desfazer",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    viewModel.undoMarkAllChaptersRead(snapshot)
+                }
+            } else {
+                snackbarHostState.showSnackbar(event.message)
+            }
+        }
     }
 
     val manga = state.manga
@@ -434,6 +487,20 @@ fun MangaDetailScreen(
                                         text = manga.status,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (state.totalCount > 0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.testTag("detail_read_progress_badge")
+                                ) {
+                                    Text(
+                                        text = "${state.readCount} / ${state.totalCount} lidos",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
@@ -583,31 +650,63 @@ fun MangaDetailScreen(
 
             // Chapters Header
             item(key = "chapters_header") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Capítulos (${state.chapters.size})",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (state.isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.tertiary
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (state.totalCount > 0) {
+                                    "Capítulos (${state.readCount} / ${state.totalCount} lidos)"
+                                } else {
+                                    "Capítulos (${state.chapters.size})"
+                                },
+                                style = MaterialTheme.typography.titleMedium
                             )
+                            if (state.isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                        }
+                        TextButton(onClick = viewModel::toggleSort) {
+                            Text(if (state.sortDescending) "Mais recentes ↓" else "Crescente ↑")
                         }
                     }
-                    TextButton(onClick = viewModel::toggleSort) {
-                        Text(if (state.sortDescending) "Mais recentes ↓" else "Crescente ↑")
+                    if (state.totalCount > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            FilledTonalButton(
+                                onClick = viewModel::toggleMarkAllChaptersRead,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("detail_mark_all_read_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (state.allChaptersRead) Icons.Default.RemoveDone else Icons.Default.DoneAll,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (state.allChaptersRead) "Desmarcar todos" else "Marcar todos como lidos",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -683,7 +782,10 @@ fun MangaDetailScreen(
                             }
                         }
 
-                        IconButton(onClick = { viewModel.toggleChapterRead(chapter) }) {
+                        IconButton(
+                            onClick = { viewModel.toggleChapterRead(chapter) },
+                            modifier = Modifier.testTag("chapter_read_toggle_${chapter.id}")
+                        ) {
                             Icon(
                                 imageVector = if (chapter.isRead) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                                 contentDescription = if (chapter.isRead) "Marcar como não lido" else "Marcar como lido",

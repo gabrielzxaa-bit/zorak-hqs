@@ -92,6 +92,44 @@ interface ChapterDao {
     )
     suspend fun updateProgress(chapterId: String, isRead: Boolean, lastPage: Int, totalPages: Int)
 
+    @Query(
+        "UPDATE chapters SET isRead = :isRead, isNew = CASE WHEN :isRead = 1 THEN 0 ELSE isNew END " +
+            "WHERE id = :chapterId"
+    )
+    suspend fun setChapterRead(chapterId: String, isRead: Boolean)
+
+    @Query(
+        "UPDATE chapters SET isRead = :isRead, isNew = CASE WHEN :isRead = 1 THEN 0 ELSE isNew END " +
+            "WHERE mangaId = :mangaId"
+    )
+    suspend fun markAllChaptersRead(mangaId: String, isRead: Boolean)
+
+    @Query("UPDATE chapters SET isRead = :isRead, isNew = :isNew WHERE id = :chapterId")
+    suspend fun restoreChapterReadState(chapterId: String, isRead: Boolean, isNew: Boolean)
+
+    @Query(
+        """
+        SELECT mangaId AS mangaId,
+               COALESCE(SUM(CASE WHEN isRead = 1 THEN 1 ELSE 0 END), 0) AS readCount,
+               COUNT(*) AS totalCount
+        FROM chapters
+        GROUP BY mangaId
+        """
+    )
+    fun observeReadProgressByManga(): Flow<List<MangaReadProgress>>
+
+    @Query(
+        """
+        SELECT mangaId AS mangaId,
+               COALESCE(SUM(CASE WHEN isRead = 1 THEN 1 ELSE 0 END), 0) AS readCount,
+               COUNT(*) AS totalCount
+        FROM chapters
+        WHERE mangaId = :mangaId
+        GROUP BY mangaId
+        """
+    )
+    fun observeReadProgressForManga(mangaId: String): Flow<MangaReadProgress?>
+
     @Query("UPDATE chapters SET isDownloaded = :downloaded, localPath = :localPath WHERE id = :chapterId")
     suspend fun updateDownloadState(chapterId: String, downloaded: Boolean, localPath: String?)
 
@@ -135,6 +173,25 @@ interface ChapterDao {
         """
     )
     fun observeNewChapterCounts(): Flow<List<MangaNewChaptersCount>>
+
+    @Query(
+        """
+        SELECT c.mangaId AS mangaId,
+               c.sourceId AS sourceId,
+               m.title AS mangaTitle,
+               m.coverUrl AS mangaCoverUrl,
+               COUNT(*) AS newChaptersCount,
+               MAX(c.discoveredAt) AS latestDiscoveredAt,
+               MAX(c.uploadedAt) AS latestUploadedAt
+        FROM chapters c
+        INNER JOIN mangas m ON c.mangaId = m.id
+        WHERE m.inLibrary = 1 AND c.isNew = 1 AND c.isRead = 0
+        GROUP BY c.mangaId
+        HAVING COUNT(*) > 0
+        ORDER BY MAX(c.discoveredAt) DESC, MAX(c.uploadedAt) DESC, m.title ASC
+        """
+    )
+    fun observeGroupedLibraryUpdates(): Flow<List<MangaUpdateGroupItem>>
 }
 
 @Dao

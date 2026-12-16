@@ -25,6 +25,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -34,6 +39,25 @@ class AppContainer(context: Context) {
     @Volatile
     var currentPreferredLanguage: String = "pt-br"
         private set
+
+    private val _selectedExploreSourceId = MutableStateFlow<String?>(null)
+    val selectedExploreSourceId: StateFlow<String?> = _selectedExploreSourceId.asStateFlow()
+
+    private val _exploreSourceRequests = MutableSharedFlow<String>(
+        replay = 0,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val exploreSourceRequests: SharedFlow<String> = _exploreSourceRequests.asSharedFlow()
+
+    fun setSelectedExploreSourceId(sourceId: String?) {
+        _selectedExploreSourceId.value = sourceId
+    }
+
+    fun requestExploreSource(sourceId: String) {
+        _selectedExploreSourceId.value = sourceId
+        _exploreSourceRequests.tryEmit(sourceId)
+    }
 
     private val blockedCountPersistTrigger = MutableSharedFlow<Long>(
         replay = 0,

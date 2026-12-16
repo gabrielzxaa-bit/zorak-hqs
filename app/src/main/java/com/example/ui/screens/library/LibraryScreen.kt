@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,6 +65,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.local.LibraryViewMode
 import com.example.data.local.MangaEntity
+import com.example.data.local.MangaReadProgress
 import com.example.data.local.UserSettings
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaGridCard
@@ -94,6 +96,7 @@ enum class LibrarySort(val label: String) {
 
 data class LibraryUiState(
     val mangas: List<MangaEntity> = emptyList(),
+    val readProgress: Map<String, MangaReadProgress> = emptyMap(),
     val newChapterCounts: Map<String, Int> = emptyMap(),
     val availableSourceIds: List<String> = emptyList(),
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
@@ -119,15 +122,16 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     val uiState: StateFlow<LibraryUiState> = combine(
         container.repository.libraryFlow,
+        container.repository.readProgressFlow,
         container.repository.newChapterCountsFlow,
         container.preferences.settingsFlow,
-        selectedFilter,
-        selectedSourceId
-    ) { allMangas, newCounts, settings, filter, sourceId ->
+        combine(selectedFilter, selectedSourceId) { filter, sourceId -> filter to sourceId }
+    ) { allMangas, readProgress, newCounts, settings, (filter, sourceId) ->
         val availableSources = allMangas.map { it.sourceId }.distinct()
         val effectiveSourceId = sourceId?.takeIf { it in availableSources }
         LibraryUiState(
             mangas = allMangas,
+            readProgress = readProgress,
             newChapterCounts = newCounts,
             availableSourceIds = availableSources,
             selectedFilter = filter,
@@ -272,7 +276,8 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenManga: (String) -> Unit,
-    onNavigateExplore: () -> Unit
+    onNavigateExplore: () -> Unit,
+    onOpenDrawer: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -303,6 +308,14 @@ fun LibraryScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("open_drawer_button")
+                    ) {
+                        Icon(Icons.Default.Menu, contentDescription = "Abrir menu lateral")
+                    }
+                },
                 title = {
                     Column {
                         Text(
@@ -544,13 +557,18 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(state.mangas, key = { it.id }) { manga ->
+                            val progress = state.readProgress[manga.id]
+                            val totalCount = progress?.totalCount ?: manga.totalChapters
+                            val readCount = progress?.readCount ?: (manga.totalChapters - manga.unreadCount).coerceAtLeast(0)
+                            val readLabel = if (totalCount > 0) "$readCount / $totalCount lidos" else null
                             MangaGridCard(
                                 title = manga.title,
                                 coverUrl = manga.coverUrl,
                                 sourceLabel = viewModel.sourceLabel(manga.sourceId),
-                                unreadCount = manga.unreadCount,
+                                unreadCount = (totalCount - readCount).coerceAtLeast(0),
                                 newChaptersCount = state.newChapterCounts[manga.id] ?: 0,
                                 downloadedCount = manga.downloadedCount,
+                                readProgressLabel = readLabel,
                                 lastReadSubtitle = manga.lastReadChapterTitle?.let { "Último: $it" },
                                 headers = viewModel.sourceHeaders(manga.sourceId),
                                 onClick = { onOpenManga(manga.id) },
@@ -565,15 +583,20 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(state.mangas, key = { it.id }) { manga ->
+                            val progress = state.readProgress[manga.id]
+                            val totalCount = progress?.totalCount ?: manga.totalChapters
+                            val readCount = progress?.readCount ?: (manga.totalChapters - manga.unreadCount).coerceAtLeast(0)
+                            val readLabel = if (totalCount > 0) "$readCount / $totalCount lidos" else null
                             MangaListRow(
                                 title = manga.title,
                                 coverUrl = manga.coverUrl,
                                 sourceLabel = viewModel.sourceLabel(manga.sourceId),
                                 subtitle = manga.lastReadChapterTitle?.let { "Último lido: $it" }
-                                    ?: "${manga.totalChapters} capítulo(s) • ${manga.status}",
-                                unreadCount = manga.unreadCount,
+                                    ?: "$totalCount capítulo(s) • ${manga.status}",
+                                unreadCount = (totalCount - readCount).coerceAtLeast(0),
                                 newChaptersCount = state.newChapterCounts[manga.id] ?: 0,
                                 downloadedCount = manga.downloadedCount,
+                                readProgressLabel = readLabel,
                                 headers = viewModel.sourceHeaders(manga.sourceId),
                                 onClick = { onOpenManga(manga.id) },
                                 modifier = Modifier.testTag("library_manga_row")

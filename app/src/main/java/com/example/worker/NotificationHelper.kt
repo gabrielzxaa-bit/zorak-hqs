@@ -117,7 +117,33 @@ object NotificationHelper {
             sampleTitles.distinct().map { it to 1 }
         }
 
-        // Individual grouped notifications (up to 5 mangas) for Android 7+ / Android 13+ grouped tray
+        // Single-manga notification: concise title + unread new chapter count
+        if (entries.size == 1) {
+            val (mangaTitle, count) = entries.first()
+            val singleText = if (count == 1) {
+                "1 novo capítulo disponível"
+            } else {
+                "$count novos capítulos disponíveis"
+            }
+            val singleNotification = NotificationCompat.Builder(context, CHANNEL_UPDATES)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle(mangaTitle)
+                .setContentText(singleText)
+                .setNumber(count)
+                .setGroup(GROUP_KEY_UPDATES)
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            try {
+                manager.notify(UPDATES_NOTIFICATION_ID, singleNotification)
+            } catch (_: SecurityException) {
+                // Permission revoked concurrently at runtime
+            }
+            return
+        }
+
+        // Multi-manga grouped notifications: child per manga (up to 5) + InboxStyle summary
         if (entries.size > 1) {
             entries.take(5).forEachIndexed { idx, (mangaTitle, count) ->
                 val childText = if (count == 1) {
@@ -161,7 +187,8 @@ object NotificationHelper {
                 else AppConstants.APP_NAME
             )
         entries.take(6).forEach { (mangaTitle, count) ->
-            inboxStyle.addLine("$mangaTitle (+$count)")
+            val countSuffix = if (count == 1) "1 novo capítulo" else "$count novos capítulos"
+            inboxStyle.addLine("$mangaTitle • $countSuffix")
         }
 
         val summaryNotification = NotificationCompat.Builder(context, CHANNEL_UPDATES)

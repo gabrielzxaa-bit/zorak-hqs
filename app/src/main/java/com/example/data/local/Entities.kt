@@ -153,3 +153,19 @@ data class MangaNewChaptersCount(
     val mangaId: String,
     val newCount: Int
 )
+
+data class MangaReadProgress(
+    val mangaId: String,
+    val readCount: Int,
+    val totalCount: Int
+)
+
+data class MangaUpdateGroupItem(
+    val mangaId: String,
+    val sourceId: String,
+    val mangaTitle: String,
+    val mangaCoverUrl: String,
+    val newChaptersCount: Int,
+    val latestDiscoveredAt: Long,
+    val latestUploadedAt: Long
+)

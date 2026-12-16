@@ -115,6 +115,7 @@ fun MangaGridCard(
     unreadCount: Int = 0,
     newChaptersCount: Int = 0,
     downloadedCount: Int = 0,
+    readProgressLabel: String? = null,
     lastReadSubtitle: String? = null,
     headers: Map<String, String> = emptyMap(),
     onClick: () -> Unit,
@@ -261,6 +262,15 @@ fun MangaGridCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!readProgressLabel.isNullOrBlank()) {
+                    Text(
+                        text = readProgressLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (!lastReadSubtitle.isNullOrBlank()) {
                     Text(
                         text = lastReadSubtitle,
@@ -284,6 +294,7 @@ fun MangaListRow(
     unreadCount: Int = 0,
     newChaptersCount: Int = 0,
     downloadedCount: Int = 0,
+    readProgressLabel: String? = null,
     headers: Map<String, String> = emptyMap(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -338,11 +349,18 @@ fun MangaListRow(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                    if (!readProgressLabel.isNullOrBlank()) {
+                        Text(
+                            text = readProgressLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                     if (downloadedCount > 0) {
                         Text(
                             text = "$downloadedCount offline",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = MaterialTheme.colorScheme.secondary
                         )
                     }
                 }

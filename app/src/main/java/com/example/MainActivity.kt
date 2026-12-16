@@ -1,39 +1,61 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -45,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -81,6 +104,7 @@ import com.example.ui.screens.updates.UpdatesHistoryScreen
 import com.example.ui.screens.updates.UpdatesHistoryViewModel
 import com.example.ui.screens.webview.WebViewResolverScreen
 import com.example.ui.theme.TomoBirdTheme
+import com.example.util.AppConstants
 import com.example.worker.NotificationHelper
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -140,8 +164,7 @@ class MainActivity : ComponentActivity() {
                 ZorakHqsAppRoot(
                     container = container,
                     settingsLoaded = settings != null,
-                    legalConsentAccepted = resolvedSettings.legalConsentAccepted,
-                    webViewBlockPopups = resolvedSettings.webViewBlockPopups,
+                    settings = resolvedSettings,
                     volumeKeyEvents = _volumeKeyEvents.asSharedFlow(),
                     pendingTabNavigation = _pendingTabNavigation.asStateFlow(),
                     onPendingTabConsumed = { _pendingTabNavigation.value = null },
@@ -195,23 +218,57 @@ class MainActivity : ComponentActivity() {
 private fun ZorakHqsAppRoot(
     container: AppContainer,
     settingsLoaded: Boolean,
-    legalConsentAccepted: Boolean,
-    webViewBlockPopups: Boolean,
+    settings: UserSettings,
     volumeKeyEvents: SharedFlow<VolumeKeyAction>,
     pendingTabNavigation: StateFlow<String?>,
     onPendingTabConsumed: () -> Unit,
     onReaderVisibilityChanged: (Boolean) -> Unit
 ) {
+    val legalConsentAccepted = settings.legalConsentAccepted
+    val webViewBlockPopups = settings.webViewBlockPopups
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val updateDialogState by container.appUpdateManager.dialogState.collectAsStateWithLifecycle()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-    LaunchedEffect(settingsLoaded, legalConsentAccepted) {
+    val postNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        scope.launch {
+            container.preferences.setNotificationPermissionRequested(true)
+            if (!granted) {
+                container.preferences.setNotificationsEnabled(false)
+            }
+        }
+    }
+
+    LaunchedEffect(
+        settingsLoaded,
+        legalConsentAccepted,
+        settings.notificationsEnabled,
+        settings.notificationPermissionRequested
+    ) {
         if (settingsLoaded && legalConsentAccepted) {
             container.appUpdateManager.checkOnAppStartIfEnabled()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                settings.notificationsEnabled &&
+                !settings.notificationPermissionRequested
+            ) {
+                val alreadyGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (alreadyGranted) {
+                    container.preferences.setNotificationPermissionRequested(true)
+                } else {
+                    container.preferences.setNotificationPermissionRequested(true)
+                    postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
         }
     }
 
@@ -219,27 +276,35 @@ private fun ZorakHqsAppRoot(
     val activeDownloadCount = activeDownloads.count {
         it.status == DownloadStatus.DOWNLOADING.name || it.status == DownloadStatus.QUEUED.name
     }
+    val groupedUpdates by container.repository.groupedUpdatesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val unreadUpdatesCount = groupedUpdates.size
+
+    val registeredSources by container.sourceRegistry.registeredSources.collectAsStateWithLifecycle()
+    val activeSources = registeredSources.filter {
+        it.config.enabled && it.config.id != SourceManagerViewModel.TEMPLATE_SOURCE_ID
+    }
+    val selectedExploreSourceId by container.selectedExploreSourceId.collectAsStateWithLifecycle()
 
     val tabs = listOf(
         TopLevelTab(LibraryRoute, "Biblioteca", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
-        TopLevelTab(ExploreRoute, "Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore"),
         TopLevelTab(UpdatesRoute, "Atualizações", Icons.Filled.History, Icons.Outlined.History, "nav_updates"),
-        TopLevelTab(DownloadsRoute, "Downloads", Icons.Filled.Download, Icons.Outlined.Download, "nav_downloads"),
-        TopLevelTab(SettingsRoute, "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+        TopLevelTab(ExploreRoute, "Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore")
     )
 
     val isTopLevel = currentDest?.let { dest ->
         dest.hasRoute<LibraryRoute>() ||
-            dest.hasRoute<ExploreRoute>() ||
             dest.hasRoute<UpdatesRoute>() ||
-            dest.hasRoute<DownloadsRoute>() ||
-            dest.hasRoute<SettingsRoute>()
+            dest.hasRoute<ExploreRoute>()
     } ?: true
 
     val isReader = currentDest?.hasRoute<ReaderRoute>() == true
     val isViewingLegal = currentDest?.hasRoute<LegalRoute>() == true
     SideEffect {
         onReaderVisibilityChanged(isReader)
+    }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
     }
 
     val navigateToTab: (Any) -> Unit = { route ->
@@ -252,6 +317,10 @@ private fun ZorakHqsAppRoot(
         }
     }
 
+    val openDrawer: () -> Unit = {
+        scope.launch { drawerState.open() }
+    }
+
     val pendingTab by pendingTabNavigation.collectAsStateWithLifecycle()
     LaunchedEffect(pendingTab) {
         when (pendingTab) {
@@ -260,7 +329,7 @@ private fun ZorakHqsAppRoot(
                 onPendingTabConsumed()
             }
             NotificationHelper.TAB_DOWNLOADS -> {
-                navigateToTab(DownloadsRoute)
+                navController.navigate(DownloadsRoute) { launchSingleTop = true }
                 onPendingTabConsumed()
             }
         }
@@ -270,259 +339,455 @@ private fun ZorakHqsAppRoot(
         navController.navigate(WebViewResolverRoute(url = url, title = title))
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
-
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (isTopLevel && !useNavRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !isReader && legalConsentAccepted,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .widthIn(max = 310.dp)
+                    .testTag("main_navigation_drawer")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        tabs.forEach { tab ->
-                            val selected = currentDest?.hasRoute(tab.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    if (tab.route is DownloadsRoute && activeDownloadCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(
-                                                    containerColor = MaterialTheme.colorScheme.tertiary,
-                                                    contentColor = MaterialTheme.colorScheme.onTertiary
-                                                ) {
-                                                    Text(activeDownloadCount.toString())
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
-                                        }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    }
-                                },
+                        Text(
+                            text = AppConstants.APP_NAME,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Catálogos & Configurações",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+
+                    Text(
+                        text = "FONTES ATIVAS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    )
+
+                    if (activeSources.isEmpty()) {
+                        Text(
+                            text = "Nenhuma fonte ativa no momento.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        )
+                    } else {
+                        activeSources.forEach { reg ->
+                            val isSelected = currentDest?.hasRoute<ExploreRoute>() == true &&
+                                selectedExploreSourceId == reg.config.id
+                            NavigationDrawerItem(
                                 label = {
                                     Text(
-                                        text = tab.label,
+                                        text = reg.config.name,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelMedium
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                colors = NavigationBarItemDefaults.colors(
+                                selected = isSelected,
+                                onClick = {
+                                    container.requestExploreSource(reg.config.id)
+                                    scope.launch { drawerState.close() }
+                                    navigateToTab(ExploreRoute)
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Public,
+                                        contentDescription = null
+                                    )
+                                },
+                                badge = {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = MaterialTheme.shapes.extraSmall
+                                    ) {
+                                        Text(
+                                            text = reg.config.language.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                },
+                                colors = NavigationDrawerItemDefaults.colors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.tertiary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 ),
-                                modifier = Modifier.testTag(tab.tag)
+                                modifier = Modifier
+                                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                                    .testTag("drawer_source_${reg.config.id}")
                             )
                         }
                     }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
+                    Text(
+                        text = "APLICATIVO",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    )
+
+                    NavigationDrawerItem(
+                        label = { Text("Downloads") },
+                        selected = currentDest?.hasRoute<DownloadsRoute>() == true,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            navController.navigate(DownloadsRoute) { launchSingleTop = true }
+                        },
+                        icon = { Icon(Icons.Default.Download, contentDescription = null) },
+                        badge = if (activeDownloadCount > 0) {
+                            {
+                                Badge(
+                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary
+                                ) {
+                                    Text(activeDownloadCount.toString())
+                                }
+                            }
+                        } else null,
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .testTag("drawer_downloads")
+                    )
+
+                    NavigationDrawerItem(
+                        label = { Text("Fontes Disponíveis") },
+                        selected = currentDest?.hasRoute<SourceManagerRoute>() == true,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            navController.navigate(SourceManagerRoute) { launchSingleTop = true }
+                        },
+                        icon = { Icon(Icons.Default.Extension, contentDescription = null) },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .testTag("drawer_source_manager")
+                    )
+
+                    NavigationDrawerItem(
+                        label = { Text("Configurações") },
+                        selected = currentDest?.hasRoute<SettingsRoute>() == true,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            navController.navigate(SettingsRoute) { launchSingleTop = true }
+                        },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .testTag("drawer_settings")
+                    )
+
+                    Spacer(Modifier.height(16.dp))
                 }
             }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (isTopLevel && useNavRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = currentDest?.hasRoute(tab.route::class) == true
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    if (tab.route is DownloadsRoute && activeDownloadCount > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(
-                                                    containerColor = MaterialTheme.colorScheme.tertiary,
-                                                    contentColor = MaterialTheme.colorScheme.onTertiary
-                                                ) {
-                                                    Text(activeDownloadCount.toString())
+        }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (isTopLevel && !useNavRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentDest?.hasRoute(tab.route::class) == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        if (tab.route is UpdatesRoute && unreadUpdatesCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge(
+                                                        containerColor = MaterialTheme.colorScheme.tertiary,
+                                                        contentColor = MaterialTheme.colorScheme.onTertiary
+                                                    ) {
+                                                        Text(
+                                                            if (unreadUpdatesCount > 99) "99+"
+                                                            else unreadUpdatesCount.toString()
+                                                        )
+                                                    }
                                                 }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
                                             }
-                                        ) {
+                                        } else {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                 contentDescription = tab.label
                                             )
                                         }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium
                                         )
-                                    }
-                                },
-                                label = { Text(tab.label, maxLines = 1) },
-                                modifier = Modifier.testTag(tab.tag)
-                            )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.tertiary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag(tab.tag)
+                                )
+                            }
                         }
                     }
                 }
-
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = LibraryRoute
-                    ) {
-                        composable<LibraryRoute> {
-                            val vm: LibraryViewModel = viewModel(factory = LibraryViewModel.factory(container))
-                            LibraryScreen(
-                                viewModel = vm,
-                                onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) },
-                                onNavigateExplore = { navigateToTab(ExploreRoute) }
-                            )
-                        }
-
-                        composable<ExploreRoute> {
-                            val vm: ExploreViewModel = viewModel(factory = ExploreViewModel.factory(container))
-                            ExploreScreen(
-                                viewModel = vm,
-                                onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) },
-                                onOpenSourceManager = { navController.navigate(SourceManagerRoute) },
-                                onOpenWebViewResolver = openWebViewResolver
-                            )
-                        }
-
-                        composable<UpdatesRoute> {
-                            val vm: UpdatesHistoryViewModel = viewModel(factory = UpdatesHistoryViewModel.factory(container))
-                            UpdatesHistoryScreen(
-                                viewModel = vm,
-                                onOpenReader = { mangaId, chapterId, page ->
-                                    navController.navigate(ReaderRoute(mangaId, chapterId, page))
-                                },
-                                onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) }
-                            )
-                        }
-
-                        composable<DownloadsRoute> {
-                            val vm: DownloadsViewModel = viewModel(factory = DownloadsViewModel.factory(container))
-                            DownloadsScreen(
-                                viewModel = vm,
-                                onOpenReader = { mangaId, chapterId, page ->
-                                    navController.navigate(ReaderRoute(mangaId, chapterId, page))
-                                }
-                            )
-                        }
-
-                        composable<SettingsRoute> {
-                            val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
-                            SettingsScreen(
-                                viewModel = vm,
-                                onOpenSourceManager = { navController.navigate(SourceManagerRoute) },
-                                onOpenLegal = { tab -> navController.navigate(LegalRoute(tab)) },
-                                onOpenSupport = { navController.navigate(SupportDeveloperRoute) }
-                            )
-                        }
-
-                        composable<SourceManagerRoute> {
-                            val vm: SourceManagerViewModel = viewModel(factory = SourceManagerViewModel.factory(container))
-                            SourceManagerScreen(
-                                viewModel = vm,
-                                onBack = { navController.popBackStack() },
-                                onTestSource = { sourceId -> navController.navigate(SourceTesterRoute(sourceId)) },
-                                onOpenWebViewResolver = openWebViewResolver
-                            )
-                        }
-
-                        composable<SourceTesterRoute> { entry ->
-                            val route = entry.toRoute<SourceTesterRoute>()
-                            val vm: SourceTesterViewModel = viewModel(
-                                key = "tester_${route.sourceId}",
-                                factory = SourceTesterViewModel.factory(container, route.sourceId)
-                            )
-                            SourceTesterScreen(
-                                viewModel = vm,
-                                onBack = { navController.popBackStack() },
-                                onOpenWebViewResolver = openWebViewResolver
-                            )
-                        }
-
-                        composable<WebViewResolverRoute> { entry ->
-                            val route = entry.toRoute<WebViewResolverRoute>()
-                            WebViewResolverScreen(
-                                url = route.url,
-                                title = route.title,
-                                networkClient = container.networkClient,
-                                adBlockEngine = container.adBlockEngine,
-                                blockPopups = webViewBlockPopups,
-                                onDone = { navController.popBackStack() },
-                                onBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        composable<LegalRoute> { entry ->
-                            val route = entry.toRoute<LegalRoute>()
-                            LegalScreen(
-                                initialTab = route.initialTab,
-                                onBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        composable<SupportDeveloperRoute> {
-                            SupportDeveloperScreen(
-                                preferences = container.preferences,
-                                onBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        composable<MangaDetailRoute> { entry ->
-                            val route = entry.toRoute<MangaDetailRoute>()
-                            val vm: MangaDetailViewModel = viewModel(
-                                key = "detail_${route.mangaId}",
-                                factory = MangaDetailViewModel.factory(container, route.mangaId)
-                            )
-                            MangaDetailScreen(
-                                viewModel = vm,
-                                onBack = { navController.popBackStack() },
-                                onOpenReader = { mangaId, chapterId, startPage ->
-                                    navController.navigate(ReaderRoute(mangaId, chapterId, startPage))
-                                },
-                                onMigratedToNewManga = { newMangaId ->
-                                    navController.navigate(MangaDetailRoute(newMangaId)) {
-                                        popUpTo<MangaDetailRoute> { inclusive = true }
-                                    }
-                                },
-                                onOpenWebViewResolver = openWebViewResolver
-                            )
-                        }
-
-                        composable<ReaderRoute> { entry ->
-                            val route = entry.toRoute<ReaderRoute>()
-                            val vm: ReaderViewModel = viewModel(
-                                key = "reader_${route.mangaId}_${route.chapterId}",
-                                factory = ReaderViewModel.factory(
-                                    container = container,
-                                    mangaId = route.mangaId,
-                                    chapterId = route.chapterId,
-                                    startPage = route.startPage
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (isTopLevel && useNavRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentDest?.hasRoute(tab.route::class) == true
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        if (tab.route is UpdatesRoute && unreadUpdatesCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge(
+                                                        containerColor = MaterialTheme.colorScheme.tertiary,
+                                                        contentColor = MaterialTheme.colorScheme.onTertiary
+                                                    ) {
+                                                        Text(
+                                                            if (unreadUpdatesCount > 99) "99+"
+                                                            else unreadUpdatesCount.toString()
+                                                        )
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        }
+                                    },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    modifier = Modifier.testTag(tab.tag)
                                 )
-                            )
-                            ReaderScreen(
-                                viewModel = vm,
-                                volumeKeyEvents = volumeKeyEvents,
-                                onBack = { navController.popBackStack() },
-                                onOpenWebViewResolver = openWebViewResolver
-                            )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = LibraryRoute
+                        ) {
+                            composable<LibraryRoute> {
+                                val vm: LibraryViewModel = viewModel(factory = LibraryViewModel.factory(container))
+                                LibraryScreen(
+                                    viewModel = vm,
+                                    onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) },
+                                    onNavigateExplore = { navigateToTab(ExploreRoute) },
+                                    onOpenDrawer = openDrawer
+                                )
+                            }
+
+                            composable<ExploreRoute> {
+                                val vm: ExploreViewModel = viewModel(factory = ExploreViewModel.factory(container))
+                                ExploreScreen(
+                                    viewModel = vm,
+                                    onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) },
+                                    onOpenSourceManager = { navController.navigate(SourceManagerRoute) },
+                                    onOpenWebViewResolver = openWebViewResolver,
+                                    onOpenDrawer = openDrawer
+                                )
+                            }
+
+                            composable<UpdatesRoute> {
+                                val vm: UpdatesHistoryViewModel = viewModel(factory = UpdatesHistoryViewModel.factory(container))
+                                UpdatesHistoryScreen(
+                                    viewModel = vm,
+                                    onOpenReader = { mangaId, chapterId, page ->
+                                        navController.navigate(ReaderRoute(mangaId, chapterId, page))
+                                    },
+                                    onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) },
+                                    onOpenDrawer = openDrawer
+                                )
+                            }
+
+                            composable<DownloadsRoute> {
+                                val vm: DownloadsViewModel = viewModel(factory = DownloadsViewModel.factory(container))
+                                DownloadsScreen(
+                                    viewModel = vm,
+                                    onOpenReader = { mangaId, chapterId, page ->
+                                        navController.navigate(ReaderRoute(mangaId, chapterId, page))
+                                    },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable<SettingsRoute> {
+                                val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
+                                SettingsScreen(
+                                    viewModel = vm,
+                                    onOpenSourceManager = { navController.navigate(SourceManagerRoute) },
+                                    onOpenLegal = { tab -> navController.navigate(LegalRoute(tab)) },
+                                    onOpenSupport = { navController.navigate(SupportDeveloperRoute) },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable<SourceManagerRoute> {
+                                val vm: SourceManagerViewModel = viewModel(factory = SourceManagerViewModel.factory(container))
+                                SourceManagerScreen(
+                                    viewModel = vm,
+                                    onBack = { navController.popBackStack() },
+                                    onTestSource = { sourceId -> navController.navigate(SourceTesterRoute(sourceId)) },
+                                    onOpenWebViewResolver = openWebViewResolver
+                                )
+                            }
+
+                            composable<SourceTesterRoute> { entry ->
+                                val route = entry.toRoute<SourceTesterRoute>()
+                                val vm: SourceTesterViewModel = viewModel(
+                                    key = "tester_${route.sourceId}",
+                                    factory = SourceTesterViewModel.factory(container, route.sourceId)
+                                )
+                                SourceTesterScreen(
+                                    viewModel = vm,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenWebViewResolver = openWebViewResolver
+                                )
+                            }
+
+                            composable<WebViewResolverRoute> { entry ->
+                                val route = entry.toRoute<WebViewResolverRoute>()
+                                WebViewResolverScreen(
+                                    url = route.url,
+                                    title = route.title,
+                                    networkClient = container.networkClient,
+                                    adBlockEngine = container.adBlockEngine,
+                                    blockPopups = webViewBlockPopups,
+                                    onDone = { navController.popBackStack() },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable<LegalRoute> { entry ->
+                                val route = entry.toRoute<LegalRoute>()
+                                LegalScreen(
+                                    initialTab = route.initialTab,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable<SupportDeveloperRoute> {
+                                SupportDeveloperScreen(
+                                    preferences = container.preferences,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable<MangaDetailRoute> { entry ->
+                                val route = entry.toRoute<MangaDetailRoute>()
+                                val vm: MangaDetailViewModel = viewModel(
+                                    key = "detail_${route.mangaId}",
+                                    factory = MangaDetailViewModel.factory(container, route.mangaId)
+                                )
+                                MangaDetailScreen(
+                                    viewModel = vm,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenReader = { mangaId, chapterId, startPage ->
+                                        navController.navigate(ReaderRoute(mangaId, chapterId, startPage))
+                                    },
+                                    onMigratedToNewManga = { newMangaId ->
+                                        navController.navigate(MangaDetailRoute(newMangaId)) {
+                                            popUpTo<MangaDetailRoute> { inclusive = true }
+                                        }
+                                    },
+                                    onOpenWebViewResolver = openWebViewResolver
+                                )
+                            }
+
+                            composable<ReaderRoute> { entry ->
+                                val route = entry.toRoute<ReaderRoute>()
+                                val vm: ReaderViewModel = viewModel(
+                                    key = "reader_${route.mangaId}_${route.chapterId}",
+                                    factory = ReaderViewModel.factory(
+                                        container = container,
+                                        mangaId = route.mangaId,
+                                        chapterId = route.chapterId,
+                                        startPage = route.startPage
+                                    )
+                                )
+                                ReaderScreen(
+                                    viewModel = vm,
+                                    volumeKeyEvents = volumeKeyEvents,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenWebViewResolver = openWebViewResolver
+                                )
+                            }
                         }
                     }
                 }

@@ -109,7 +109,7 @@ data class BackupPreferences(
     val libraryViewMode: String = LibraryViewMode.GRID.name,
     val preferredLanguage: String = "pt-br",
     val updateIntervalHours: Int = 12,
-    val updateWifiOnly: Boolean = true,
+    val updateWifiOnly: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val maxConcurrentDownloads: Int = 2,
     val downloadWifiOnly: Boolean = true,

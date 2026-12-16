@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,13 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -55,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -64,7 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.local.BookmarkEntity
-import com.example.data.local.ChapterUpdateItem
+import com.example.data.local.MangaUpdateGroupItem
 import com.example.data.local.ReadingHistoryEntity
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaCoverImage
@@ -82,7 +87,7 @@ import java.util.Date
 import java.util.Locale
 
 data class UpdatesHistoryUiState(
-    val updates: List<ChapterUpdateItem> = emptyList(),
+    val updates: List<MangaUpdateGroupItem> = emptyList(),
     val history: List<ReadingHistoryEntity> = emptyList(),
     val latestRead: ReadingHistoryEntity? = null,
     val bookmarks: List<BookmarkEntity> = emptyList(),
@@ -96,7 +101,7 @@ class UpdatesHistoryViewModel(private val container: AppContainer) : ViewModel()
     val events = _events.asSharedFlow()
 
     val uiState: StateFlow<UpdatesHistoryUiState> = combine(
-        container.repository.updatesFlow,
+        container.repository.groupedUpdatesFlow,
         container.repository.historyFlow,
         container.repository.latestReadFlow,
         container.repository.bookmarksFlow,
@@ -138,13 +143,6 @@ class UpdatesHistoryViewModel(private val container: AppContainer) : ViewModel()
         }
     }
 
-    fun quickDownload(item: ChapterUpdateItem) {
-        viewModelScope.launch {
-            container.repository.enqueueChapterDownloadById(item.mangaId, item.chapterId)
-            _events.emit("Adicionado à fila: ${item.chapterTitle}")
-        }
-    }
-
     fun deleteBookmark(id: Long) {
         viewModelScope.launch {
             container.repository.deleteBookmark(id)
@@ -179,7 +177,8 @@ class UpdatesHistoryViewModel(private val container: AppContainer) : ViewModel()
 fun UpdatesHistoryScreen(
     viewModel: UpdatesHistoryViewModel,
     onOpenReader: (mangaId: String, chapterId: String, startPage: Int) -> Unit,
-    onOpenManga: (String) -> Unit
+    onOpenManga: (String) -> Unit,
+    onOpenDrawer: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -194,9 +193,17 @@ fun UpdatesHistoryScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("open_drawer_button")
+                    ) {
+                        Icon(Icons.Default.Menu, contentDescription = "Abrir menu lateral")
+                    }
+                },
                 title = {
                     Text(
-                        text = "Atualizações & Histórico",
+                        text = "Atualizações",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -229,7 +236,15 @@ fun UpdatesHistoryScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Novos Capítulos") },
+                    text = {
+                        Text(
+                            if (state.updates.isNotEmpty()) {
+                                "Novos Capítulos (${state.updates.size})"
+                            } else {
+                                "Novos Capítulos"
+                            }
+                        )
+                    },
                     modifier = Modifier.testTag("tab_new_chapters")
                 )
                 Tab(
@@ -253,118 +268,126 @@ fun UpdatesHistoryScreen(
                         ) {
                             item {
                                 EmptyStateBanner(
-                                    title = "Nenhum capítulo recente",
-                                    subtitle = "Adicione obras à sua Biblioteca e toque no botão de atualizar para receber novos capítulos aqui.",
+                                    title = "Tudo em dia!",
+                                    subtitle = "Nenhum novo capítulo não lido nas suas obras favoritadas. Puxe para baixo ou toque em atualizar para verificar.",
                                     primaryActionLabel = "Verificar Agora",
                                     onPrimaryAction = viewModel::checkNow
                                 )
                             }
                         }
                     } else {
-                        LazyColumn(
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
                             contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("updates_grouped_grid")
                         ) {
-                            items(state.updates, key = { it.chapterId }) { item ->
+                            items(state.updates, key = { it.mangaId }) { item ->
+                                val newCountLabel = if (item.newChaptersCount == 1) {
+                                    "1 novo capítulo"
+                                } else {
+                                    "${item.newChaptersCount} novos capítulos"
+                                }
                                 Card(
                                     shape = MaterialTheme.shapes.medium,
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onOpenReader(item.mangaId, item.chapterId, item.lastPageRead) }
+                                        .clickable { onOpenManga(item.mangaId) }
+                                        .testTag("update_manga_card_${item.mangaId}")
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        MangaCoverImage(
-                                            coverUrl = item.mangaCoverUrl,
-                                            contentDescription = item.mangaTitle,
-                                            headers = viewModel.sourceHeaders(item.sourceId),
+                                    Column {
+                                        Box(
                                             modifier = Modifier
-                                                .width(48.dp)
-                                                .height(68.dp)
-                                                .clip(MaterialTheme.shapes.small)
-                                                .clickable { onOpenManga(item.mangaId) }
-                                        )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.68f)
+                                                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            MangaCoverImage(
+                                                coverUrl = item.mangaCoverUrl,
+                                                contentDescription = item.mangaTitle,
+                                                headers = viewModel.sourceHeaders(item.sourceId),
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .align(Alignment.BottomCenter)
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            colors = listOf(Color.Transparent, Color(0xCC16100E))
+                                                        )
+                                                    )
+                                            )
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(6.dp)
                                             ) {
                                                 Text(
-                                                    text = item.mangaTitle,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    text = viewModel.sourceLabel(item.sourceId),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
-                                                if (item.isNew && !item.isRead) {
-                                                    Surface(
-                                                        color = MaterialTheme.colorScheme.tertiary,
-                                                        shape = RoundedCornerShape(4.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "NOVO",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onTertiary,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                        )
-                                                    }
-                                                }
                                             }
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.tertiary,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (item.newChaptersCount > 99) "+99" else "+${item.newChaptersCount}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.onTertiary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
                                             Text(
-                                                text = item.chapterTitle,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (item.isRead) {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                } else {
-                                                    MaterialTheme.colorScheme.tertiary
-                                                },
+                                                text = item.mangaTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = newCountLabel,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.tertiary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            val metaText = listOfNotNull(
-                                                viewModel.sourceLabel(item.sourceId).takeIf { it.isNotBlank() },
-                                                formatTimestamp(item.uploadedAt.takeIf { it > 0L } ?: item.discoveredAt)
-                                                    .takeIf { it.isNotBlank() }
-                                            ).joinToString(" • ")
-                                            Text(
-                                                text = metaText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.secondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                            val updatedLabel = formatTimestamp(
+                                                item.latestUploadedAt.takeIf { it > 0L } ?: item.latestDiscoveredAt
                                             )
-                                        }
-                                        IconButton(
-                                            onClick = { onOpenReader(item.mangaId, item.chapterId, item.lastPageRead) },
-                                            modifier = Modifier.testTag("update_read_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Ler capítulo",
-                                                tint = MaterialTheme.colorScheme.tertiary
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { if (!item.isDownloaded) viewModel.quickDownload(item) },
-                                            modifier = Modifier.testTag("update_download_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (item.isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                                                contentDescription = if (item.isDownloaded) "Já baixado" else "Baixar capítulo",
-                                                tint = if (item.isDownloaded) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            if (updatedLabel.isNotBlank()) {
+                                                Text(
+                                                    text = updatedLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }

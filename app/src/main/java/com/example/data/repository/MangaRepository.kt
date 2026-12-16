@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import com.example.data.local.AppPreferences
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.ChapterEntity
@@ -9,6 +10,8 @@ import com.example.data.local.ChapterUpdateItem
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadTaskEntity
 import com.example.data.local.MangaEntity
+import com.example.data.local.MangaReadProgress
+import com.example.data.local.MangaUpdateGroupItem
 import com.example.data.local.ReadingHistoryEntity
 import com.example.data.local.TomoBirdDatabase
 import com.example.data.sources.SearchFilters
@@ -43,6 +46,12 @@ data class CleanUpReadResult(
     val bytesFreed: Long
 )
 
+data class ChapterReadSnapshot(
+    val chapterId: String,
+    val isRead: Boolean,
+    val isNew: Boolean
+)
+
 data class GlobalSearchSection(
     val sourceId: String,
     val sourceName: String,
@@ -60,8 +69,11 @@ class MangaRepository(
     private val preferences: AppPreferences? = null
 ) {
     val libraryFlow: Flow<List<MangaEntity>> = db.mangaDao().observeLibrary()
+    val readProgressFlow: Flow<Map<String, MangaReadProgress>> = db.chapterDao().observeReadProgressByManga()
+        .map { list -> list.associateBy { it.mangaId } }
     val newChapterCountsFlow: Flow<Map<String, Int>> = db.chapterDao().observeNewChapterCounts()
         .map { list -> list.associate { it.mangaId to it.newCount } }
+    val groupedUpdatesFlow: Flow<List<MangaUpdateGroupItem>> = db.chapterDao().observeGroupedLibraryUpdates()
     val updatesFlow: Flow<List<ChapterUpdateItem>> = db.chapterDao().observeLibraryUpdates()
     val historyFlow: Flow<List<ReadingHistoryEntity>> = db.historyDao().observeHistory()
     val latestReadFlow: Flow<ReadingHistoryEntity?> = db.historyDao().observeLatestRead()
@@ -70,6 +82,7 @@ class MangaRepository(
 
     fun observeManga(mangaId: String): Flow<MangaEntity?> = db.mangaDao().observeManga(mangaId)
     fun observeChapters(mangaId: String): Flow<List<ChapterEntity>> = db.chapterDao().observeChapters(mangaId)
+    fun observeReadProgress(mangaId: String): Flow<MangaReadProgress?> = db.chapterDao().observeReadProgressForManga(mangaId)
 
     suspend fun getManga(mangaId: String): MangaEntity? = withContext(Dispatchers.IO) {
         db.mangaDao().getManga(mangaId)
@@ -547,11 +560,46 @@ class MangaRepository(
         recalculateMangaCounters(mangaId)
     }
 
-    suspend fun markChapterReadState(mangaId: String, chapterId: String, isRead: Boolean) =
+    suspend fun setChapterRead(mangaId: String, chapterId: String, isRead: Boolean) =
         withContext(Dispatchers.IO) {
-            val ch = db.chapterDao().getChapter(chapterId) ?: return@withContext
-            db.chapterDao().updateProgress(chapterId, isRead, ch.lastPageRead, ch.totalPages)
-            recalculateMangaCounters(mangaId)
+            db.withTransaction {
+                db.chapterDao().setChapterRead(chapterId, isRead)
+                recalculateMangaCountersInternal(mangaId)
+            }
+        }
+
+    suspend fun markChapterReadState(mangaId: String, chapterId: String, isRead: Boolean) =
+        setChapterRead(mangaId, chapterId, isRead)
+
+    suspend fun markAllChaptersRead(mangaId: String, isRead: Boolean): List<ChapterReadSnapshot> =
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                val previous = db.chapterDao().getChaptersForManga(mangaId).map { ch ->
+                    ChapterReadSnapshot(
+                        chapterId = ch.id,
+                        isRead = ch.isRead,
+                        isNew = ch.isNew
+                    )
+                }
+                db.chapterDao().markAllChaptersRead(mangaId, isRead)
+                recalculateMangaCountersInternal(mangaId)
+                previous
+            }
+        }
+
+    suspend fun restoreChaptersReadState(mangaId: String, snapshot: List<ChapterReadSnapshot>) =
+        withContext(Dispatchers.IO) {
+            if (snapshot.isEmpty()) return@withContext
+            db.withTransaction {
+                snapshot.forEach { entry ->
+                    db.chapterDao().restoreChapterReadState(
+                        chapterId = entry.chapterId,
+                        isRead = entry.isRead,
+                        isNew = entry.isNew
+                    )
+                }
+                recalculateMangaCountersInternal(mangaId)
+            }
         }
 
     suspend fun toggleBookmark(
@@ -793,11 +841,15 @@ class MangaRepository(
     }
 
     suspend fun recalculateMangaCounters(mangaId: String, updatedAt: Long? = null) = withContext(Dispatchers.IO) {
+        recalculateMangaCountersInternal(mangaId, updatedAt)
+    }
+
+    private suspend fun recalculateMangaCountersInternal(mangaId: String, updatedAt: Long? = null) {
         val chapters = db.chapterDao().getChaptersForManga(mangaId)
         val unread = chapters.count { !it.isRead }
         val downloaded = chapters.count { it.isDownloaded }
         if (updatedAt != null) {
-            val manga = db.mangaDao().getManga(mangaId) ?: return@withContext
+            val manga = db.mangaDao().getManga(mangaId) ?: return
             db.mangaDao().updateCounters(
                 mangaId = mangaId,
                 unreadCount = unread,
