@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "app": {
-    "versionCode": 10000,
-    "versionName": "1.0.0",
+    "versionCode": 10100,
+    "versionName": "1.1.0",
     "mandatory": false,
-    "changelog": "Lançamento inicial do Zorak HQs v1.0.0 (MangaDex, MangaLivre, NexusToons e MangaFire, leitor nativo, bloqueio de anúncios e atualizações OTA).",
-    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.0.0/zorak-hqs-v1.0.0.apk",
-    "sha256": "745b5850a50427bf4513aac625c5720cb8955a12458d3454d5423d941a862565"
+    "changelog": "Melhorias de desempenho, correções e atualização de compatibilidade.",
+    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.1.0/zorak-hqs-v1.1.0.apk",
+    "sha256": "39b5b751d841780761d458888e201eea3be1b622161fe34e54329e14d3a29605"
   },
   "sources": {
     "version": 1,
