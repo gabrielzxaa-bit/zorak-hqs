@@ -4,9 +4,9 @@
     "versionCode": 10000,
     "versionName": "1.0.0",
     "mandatory": false,
-    "changelog": "Lançamento inicial do Zorak HQs v1.0.0 com motor multi-fontes, bloqueador de anúncios AdGuard DoH, downloads offline, leitor completo e atualizações OTA.",
+    "changelog": "Lançamento inicial do Zorak HQs v1.0.0 (MangaDex, MangaLivre, NexusToons e MangaFire, leitor nativo, bloqueio de anúncios e atualizações OTA).",
     "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.0.0/zorak-hqs-v1.0.0.apk",
-    "sha256": ""
+    "sha256": "745b5850a50427bf4513aac625c5720cb8955a12458d3454d5423d941a862565"
   },
   "sources": {
     "version": 1,
