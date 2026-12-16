@@ -1,0 +1,41 @@
+{
+  "id": "mangalivre",
+  "name": "MangaLivre",
+  "baseUrl": "https://mangalivre.to",
+  "language": "pt-br",
+  "preset": "MADARA_WP",
+  "enabled": true,
+  "displayOrder": 3,
+  "supportsLatest": true,
+  "popularPath": "/manga/page/{page}/?m_orderby=views",
+  "latestPath": "/manga/page/{page}/?m_orderby=latest",
+  "searchPath": "/page/{page}/?s={query}&post_type=wp-manga",
+  "headers": {
+    "Referer": "https://mangalivre.to/",
+    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"
+  },
+  "selectors": {
+    "listItem": "div.page-item-detail, div.c-tabs-item__content",
+    "listTitle": "div.post-title h3 a, div.post-title h4 a, .post-title a",
+    "listUrl": "div.post-title h3 a, div.post-title h4 a, .post-title a",
+    "listCover": "div.item-thumb img, div.tab-thumb img",
+    "listCoverAttr": "src",
+    "nextPage": ".nav-links .nav-previous a, a.nextpostslink, nav.navigation a.next",
+    "detailTitle": "div.post-title h1",
+    "detailAuthor": "div.author-content",
+    "detailArtist": "div.artist-content",
+    "detailDescription": "div.description-summary div.summary__content",
+    "detailStatus": "div.post-status div.post-content_item:contains(Status) div.summary-content",
+    "detailGenres": "div.genres-content a",
+    "detailCover": "div.summary_image img",
+    "detailCoverAttr": "src",
+    "chapterItem": "div.listing-chapters-wrap div.chapter-box, li.wp-manga-chapter",
+    "chapterTitle": "a",
+    "chapterUrl": "a",
+    "chapterDate": "div.chapter-date, span.chapter-release-date",
+    "chapterNumberRegex": "(?:cap[ií]tulo|cap\\.?|ch\\.?|chapter)\\s*([0-9]+(?:\\.[0-9]+)?)",
+    "pageImage": "div.reading-content img.wp-manga-chapter-img, div.reading-content div.page-break img",
+    "pageImageAttr": "src"
+  },
+  "notes": "Fonte declarativa pt-BR para mangalivre.to (WordPress Madara SSR com capítulos em .listing-chapters-wrap .chapter-box e imagens estáticas em .reading-content)."
+}

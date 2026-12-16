@@ -1,0 +1,6 @@
+{
+  "name": "Zorak HQs",
+  "description": "Zorak HQs — leitor de mangás e HQs multi-fontes com tema Marrom Espresso & Pergaminho, downloads offline, backup zero-dados, bypass WebView e leitor avançado.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

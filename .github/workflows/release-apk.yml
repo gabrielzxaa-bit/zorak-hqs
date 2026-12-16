@@ -1,0 +1,233 @@
+name: Release Zorak HQs APK
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Versão semântica sem prefixo v (ex: 1.0.1)'
+        required: true
+        type: string
+      version_code:
+        description: 'Código numérico opcional (vazio = major*10000 + minor*100 + patch)'
+        required: false
+        type: string
+        default: ''
+      mandatory:
+        description: 'Marcar atualização como obrigatória no app'
+        required: false
+        type: boolean
+        default: false
+      changelog:
+        description: 'Notas da versão exibidas na Release e no app'
+        required: false
+        type: string
+        default: 'Melhorias de desempenho, correções e atualização de compatibilidade.'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zorak-hqs-release
+  cancel-in-progress: false
+
+env:
+  REPO_SLUG: gabrielzxaa-bit/zorak-hqs
+  RAW_BASE_URL: https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/
+
+jobs:
+  build-and-release:
+    name: Build, Sign & Publish APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version metadata
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${{ github.event.inputs.version_name }}"
+            VERSION_NAME="${RAW_VERSION#v}"
+            TAG_NAME="v${VERSION_NAME}"
+            CUSTOM_CODE="${{ github.event.inputs.version_code }}"
+            MANDATORY="${{ github.event.inputs.mandatory }}"
+            CHANGELOG="${{ github.event.inputs.changelog }}"
+          else
+            TAG_NAME="${GITHUB_REF_NAME}"
+            VERSION_NAME="${TAG_NAME#v}"
+            CUSTOM_CODE=""
+            MANDATORY="false"
+            CHANGELOG="Lançamento ${TAG_NAME} do Zorak HQs."
+          fi
+
+          if ! [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Versão inválida '${VERSION_NAME}'. Use o formato X.Y.Z (ex: 1.0.1)."
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+
+          if [ -n "$CUSTOM_CODE" ]; then
+            if ! [[ "$CUSTOM_CODE" =~ ^[0-9]+$ ]] || [ "$CUSTOM_CODE" -le 0 ]; then
+              echo "::error::version_code inválido: '${CUSTOM_CODE}'."
+              exit 1
+            fi
+            VERSION_CODE="$CUSTOM_CODE"
+          else
+            VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          fi
+
+          APK_FILENAME="zorak-hqs-v${VERSION_NAME}.apk"
+          APK_URL="https://github.com/${REPO_SLUG}/releases/download/${TAG_NAME}/${APK_FILENAME}"
+
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "mandatory=${MANDATORY}" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=${APK_FILENAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_url=${APK_URL}" >> "$GITHUB_OUTPUT"
+          {
+            echo "changelog<<EOF"
+            echo "${CHANGELOG}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved release: tag=${TAG_NAME}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Decode release keystore and generate keystore.properties
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64}" ] || [ -z "${KEYSTORE_PASSWORD}" ] || [ -z "${KEY_ALIAS}" ] || [ -z "${KEY_PASSWORD}" ]; then
+            echo "::error::Secrets de assinatura ausentes. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS e KEY_PASSWORD no repositório."
+            exit 1
+          fi
+
+          echo "${KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 --decode > zorak-release.jks
+
+          cat > keystore.properties <<EOF
+          storeFile=zorak-release.jks
+          storePassword=${KEYSTORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+
+      - name: Run unit tests and build signed Release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest assembleRelease \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            --no-daemon
+
+      - name: Prepare release artifact and compute SHA-256
+        id: artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "${SOURCE_APK}" ]; then
+            echo "::error::APK assinado não encontrado em ${SOURCE_APK}."
+            exit 1
+          fi
+
+          APK_FILENAME="${{ steps.version.outputs.apk_filename }}"
+          mkdir -p release-artifacts
+          cp "${SOURCE_APK}" "release-artifacts/${APK_FILENAME}"
+          SHA256="$(sha256sum "release-artifacts/${APK_FILENAME}" | awk '{print $1}')"
+          echo "${SHA256}  ${APK_FILENAME}" > "release-artifacts/${APK_FILENAME}.sha256"
+
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=release-artifacts/${APK_FILENAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=release-artifacts/${APK_FILENAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-256: ${SHA256}"
+
+      - name: Remove temporary keystore files
+        if: always()
+        shell: bash
+        run: |
+          rm -f zorak-release.jks keystore.properties
+
+      - name: Ensure Git tag exists for manual workflow dispatch
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG_NAME="${{ steps.version.outputs.tag_name }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse "refs/tags/${TAG_NAME}" >/dev/null 2>&1; then
+            git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
+            git push origin "${TAG_NAME}"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: Zorak HQs ${{ steps.version.outputs.tag_name }}
+          body: |
+            ### Novidades da versão ${{ steps.version.outputs.version_name }}
+
+            ${{ steps.version.outputs.changelog }}
+
+            ---
+            - **Arquivo:** `${{ steps.version.outputs.apk_filename }}`
+            - **VersionCode:** `${{ steps.version.outputs.version_code }}`
+            - **SHA-256:** `${{ steps.artifact.outputs.sha256 }}`
+            - **Manifesto OTA:** `${{ env.RAW_BASE_URL }}update-manifest.json`
+          files: |
+            ${{ steps.artifact.outputs.apk_path }}
+            ${{ steps.artifact.outputs.sha_path }}
+          draft: false
+          prerelease: false
+
+      - name: Update update-manifest.json on main preserving donation and OTA blocks
+        shell: bash
+        env:
+          MANIFEST_CHANGELOG: ${{ steps.version.outputs.changelog }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+
+          python3 .github/scripts/update_manifest.py \
+            --manifest update-manifest.json \
+            --version-code "${{ steps.version.outputs.version_code }}" \
+            --version-name "${{ steps.version.outputs.version_name }}" \
+            --mandatory "${{ steps.version.outputs.mandatory }}" \
+            --changelog "${MANIFEST_CHANGELOG}" \
+            --apk-url "${{ steps.version.outputs.apk_url }}" \
+            --sha256 "${{ steps.artifact.outputs.sha256 }}"
+
+          git add update-manifest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): atualizar update-manifest.json para ${{ steps.version.outputs.tag_name }} [skip ci]"
+            git push origin main
+          fi

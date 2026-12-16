@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Lista restritiva (allowlist): inclui apenas banco Room e DataStore; exclui automaticamente downloads/, exports/ e cache/ -->
+    <include domain="database" path="." />
+    <include domain="file" path="datastore/" />
+</full-backup-content>

@@ -1,0 +1,281 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface MangaDao {
+    @Query("SELECT * FROM mangas WHERE inLibrary = 1 ORDER BY lastUpdatedAt DESC, title ASC")
+    fun observeLibrary(): Flow<List<MangaEntity>>
+
+    @Query("SELECT * FROM mangas WHERE inLibrary = 1")
+    suspend fun getLibraryList(): List<MangaEntity>
+
+    @Query("SELECT * FROM mangas WHERE id = :mangaId LIMIT 1")
+    fun observeManga(mangaId: String): Flow<MangaEntity?>
+
+    @Query("SELECT * FROM mangas WHERE id = :mangaId LIMIT 1")
+    suspend fun getManga(mangaId: String): MangaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertManga(manga: MangaEntity)
+
+    @Update
+    suspend fun updateManga(manga: MangaEntity)
+
+    @Query("UPDATE mangas SET inLibrary = :inLibrary, addedAt = :addedAt WHERE id = :mangaId")
+    suspend fun setInLibrary(mangaId: String, inLibrary: Boolean, addedAt: Long)
+
+    @Query(
+        "UPDATE mangas SET lastReadAt = :readAt, lastReadChapterId = :chapterId, " +
+            "lastReadChapterTitle = :chapterTitle, lastReadPage = :page WHERE id = :mangaId"
+    )
+    suspend fun updateLastRead(
+        mangaId: String,
+        readAt: Long,
+        chapterId: String,
+        chapterTitle: String,
+        page: Int
+    )
+
+    @Query(
+        "UPDATE mangas SET unreadCount = :unreadCount, totalChapters = :totalChapters, " +
+            "downloadedCount = :downloadedCount, lastUpdatedAt = :updatedAt WHERE id = :mangaId"
+    )
+    suspend fun updateCounters(
+        mangaId: String,
+        unreadCount: Int,
+        totalChapters: Int,
+        downloadedCount: Int,
+        updatedAt: Long
+    )
+
+    @Query(
+        "UPDATE mangas SET unreadCount = :unreadCount, totalChapters = :totalChapters, " +
+            "downloadedCount = :downloadedCount WHERE id = :mangaId"
+    )
+    suspend fun updateCountersOnly(
+        mangaId: String,
+        unreadCount: Int,
+        totalChapters: Int,
+        downloadedCount: Int
+    )
+
+    @Query("DELETE FROM mangas WHERE id = :mangaId")
+    suspend fun deleteManga(mangaId: String)
+}
+
+@Dao
+interface ChapterDao {
+    @Query("SELECT * FROM chapters WHERE mangaId = :mangaId ORDER BY chapterNumber DESC, uploadedAt DESC")
+    fun observeChapters(mangaId: String): Flow<List<ChapterEntity>>
+
+    @Query("SELECT * FROM chapters WHERE mangaId = :mangaId ORDER BY chapterNumber DESC, uploadedAt DESC")
+    suspend fun getChaptersForManga(mangaId: String): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE id = :chapterId LIMIT 1")
+    suspend fun getChapter(chapterId: String): ChapterEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChapters(chapters: List<ChapterEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChapter(chapter: ChapterEntity)
+
+    @Query(
+        "UPDATE chapters SET isRead = :isRead, lastPageRead = :lastPage, totalPages = :totalPages, isNew = 0 " +
+            "WHERE id = :chapterId"
+    )
+    suspend fun updateProgress(chapterId: String, isRead: Boolean, lastPage: Int, totalPages: Int)
+
+    @Query("UPDATE chapters SET isDownloaded = :downloaded, localPath = :localPath WHERE id = :chapterId")
+    suspend fun updateDownloadState(chapterId: String, downloaded: Boolean, localPath: String?)
+
+    @Query("SELECT * FROM chapters WHERE isDownloaded = 1 AND isRead = 1")
+    suspend fun getReadDownloadedChapters(): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE isDownloaded = 1")
+    suspend fun getAllDownloadedChapters(): List<ChapterEntity>
+
+    @Query("SELECT c.* FROM chapters c INNER JOIN mangas m ON c.mangaId = m.id WHERE m.inLibrary = 1")
+    suspend fun getChaptersForLibrary(): List<ChapterEntity>
+
+    @Query("DELETE FROM chapters WHERE mangaId = :mangaId")
+    suspend fun deleteChaptersForManga(mangaId: String)
+
+    @Query(
+        """
+        SELECT c.id AS chapterId, c.mangaId AS mangaId, c.sourceId AS sourceId,
+               m.title AS mangaTitle, m.coverUrl AS mangaCoverUrl,
+               c.title AS chapterTitle, c.chapterNumber AS chapterNumber,
+               c.url AS chapterUrl, c.discoveredAt AS discoveredAt,
+               c.uploadedAt AS uploadedAt, c.isNew AS isNew, c.isRead AS isRead,
+               c.lastPageRead AS lastPageRead, c.isDownloaded AS isDownloaded,
+               c.scanlator AS scanlator
+        FROM chapters c
+        INNER JOIN mangas m ON c.mangaId = m.id
+        WHERE m.inLibrary = 1
+        ORDER BY c.discoveredAt DESC, c.uploadedAt DESC
+        LIMIT 120
+        """
+    )
+    fun observeLibraryUpdates(): Flow<List<ChapterUpdateItem>>
+
+    @Query(
+        """
+        SELECT c.mangaId AS mangaId, COUNT(*) AS newCount
+        FROM chapters c
+        INNER JOIN mangas m ON c.mangaId = m.id
+        WHERE m.inLibrary = 1 AND c.isNew = 1 AND c.isRead = 0
+        GROUP BY c.mangaId
+        """
+    )
+    fun observeNewChapterCounts(): Flow<List<MangaNewChaptersCount>>
+}
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    fun observeAllBookmarks(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    suspend fun getAllBookmarks(): List<BookmarkEntity>
+
+    @Query("SELECT * FROM bookmarks WHERE chapterId = :chapterId AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun findBookmark(chapterId: String, pageIndex: Int): BookmarkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBookmark(bookmark: BookmarkEntity): Long
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun deleteBookmark(id: Long)
+
+    @Query("DELETE FROM bookmarks WHERE chapterId = :chapterId AND pageIndex = :pageIndex")
+    suspend fun deleteBookmarkAt(chapterId: String, pageIndex: Int)
+
+    @Query("SELECT * FROM bookmarks WHERE mangaId = :mangaId ORDER BY createdAt DESC")
+    suspend fun getBookmarksForManga(mangaId: String): List<BookmarkEntity>
+
+    @Update
+    suspend fun updateBookmarks(bookmarks: List<BookmarkEntity>)
+
+    @Query("UPDATE bookmarks SET mangaId = :newMangaId, mangaTitle = :newTitle, mangaCoverUrl = :newCover WHERE mangaId = :oldMangaId")
+    suspend fun migrateBookmarks(oldMangaId: String, newMangaId: String, newTitle: String, newCover: String)
+}
+
+@Dao
+interface DownloadDao {
+    @Query(
+        """
+        SELECT * FROM download_tasks
+        ORDER BY
+            CASE status
+                WHEN 'DOWNLOADING' THEN 0
+                WHEN 'QUEUED' THEN 1
+                WHEN 'PAUSED' THEN 2
+                WHEN 'FAILED' THEN 3
+                ELSE 4
+            END,
+            priority DESC,
+            createdAt ASC
+        """
+    )
+    fun observeAllTasks(): Flow<List<DownloadTaskEntity>>
+
+    @Query("SELECT * FROM download_tasks WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC")
+    suspend fun getQueuedTasks(): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM download_tasks WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC LIMIT 1")
+    suspend fun getNextQueuedTask(): DownloadTaskEntity?
+
+    @Query("SELECT * FROM download_tasks WHERE status = 'DOWNLOADING'")
+    suspend fun getRunningTasks(): List<DownloadTaskEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM download_tasks WHERE status IN ('QUEUED', 'DOWNLOADING'))")
+    suspend fun hasQueuedOrRunningTasks(): Boolean
+
+    @Query("UPDATE download_tasks SET status = 'QUEUED', updatedAt = :now WHERE status = 'DOWNLOADING'")
+    suspend fun requeueInterruptedTasks(now: Long = System.currentTimeMillis())
+
+    @Query("SELECT * FROM download_tasks WHERE chapterId = :chapterId LIMIT 1")
+    suspend fun getTask(chapterId: String): DownloadTaskEntity?
+
+    @Query("SELECT COALESCE(MAX(priority), 0) FROM download_tasks")
+    suspend fun getMaxPriority(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTask(task: DownloadTaskEntity)
+
+    @Query("UPDATE download_tasks SET status = :status, errorMessage = :errorMessage, updatedAt = :now WHERE chapterId = :chapterId")
+    suspend fun updateStatus(chapterId: String, status: String, errorMessage: String? = null, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE download_tasks SET progress = :progress, totalPages = :totalPages, updatedAt = :now WHERE chapterId = :chapterId")
+    suspend fun updateProgress(chapterId: String, progress: Int, totalPages: Int, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE download_tasks SET priority = :priority, status = 'QUEUED', errorMessage = NULL, updatedAt = :now WHERE chapterId = :chapterId")
+    suspend fun prioritizeTask(chapterId: String, priority: Int, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE download_tasks SET status = 'PAUSED', updatedAt = :now WHERE status IN ('QUEUED', 'DOWNLOADING')")
+    suspend fun pauseAllActive(now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE download_tasks SET status = 'QUEUED', errorMessage = NULL, updatedAt = :now WHERE status IN ('PAUSED', 'FAILED')")
+    suspend fun resumeAllPaused(now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM download_tasks WHERE chapterId = :chapterId")
+    suspend fun deleteTask(chapterId: String)
+
+    @Query("DELETE FROM download_tasks WHERE status = 'COMPLETED'")
+    suspend fun clearCompleted()
+}
+
+@Dao
+interface SourceConfigDao {
+    @Query("SELECT * FROM source_configs ORDER BY displayOrder ASC, name ASC")
+    fun observeAllSources(): Flow<List<SourceConfigEntity>>
+
+    @Query("SELECT * FROM source_configs ORDER BY displayOrder ASC, name ASC")
+    suspend fun getAllSources(): List<SourceConfigEntity>
+
+    @Query("SELECT * FROM source_configs WHERE id = :id LIMIT 1")
+    suspend fun getSource(id: String): SourceConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSource(source: SourceConfigEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSources(sources: List<SourceConfigEntity>)
+
+    @Query("UPDATE source_configs SET enabled = :enabled, updatedAt = :now WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE source_configs SET displayOrder = :order, updatedAt = :now WHERE id = :id")
+    suspend fun setDisplayOrder(id: String, order: Int, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM source_configs WHERE id = :id AND isNative = 0")
+    suspend fun deleteCustomSource(id: String)
+}
+
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM reading_history ORDER BY readAt DESC LIMIT 100")
+    fun observeHistory(): Flow<List<ReadingHistoryEntity>>
+
+    @Query("SELECT * FROM reading_history ORDER BY readAt DESC")
+    suspend fun getAllHistory(): List<ReadingHistoryEntity>
+
+    @Query("SELECT * FROM reading_history ORDER BY readAt DESC LIMIT 1")
+    fun observeLatestRead(): Flow<ReadingHistoryEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHistory(entry: ReadingHistoryEntity)
+
+    @Query("DELETE FROM reading_history WHERE mangaId = :mangaId")
+    suspend fun deleteHistoryForManga(mangaId: String)
+
+    @Query("DELETE FROM reading_history")
+    suspend fun clearHistory()
+}

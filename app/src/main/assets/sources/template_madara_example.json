@@ -1,0 +1,41 @@
+{
+  "id": "template_madara_example",
+  "name": "Modelo Madara WP (Exemplo)",
+  "baseUrl": "https://exemplo-madara.site",
+  "language": "pt-br",
+  "preset": "MADARA_WP",
+  "enabled": false,
+  "displayOrder": 100,
+  "supportsLatest": true,
+  "popularPath": "/manga/page/{page}/?m_orderby=views",
+  "latestPath": "/manga/page/{page}/?m_orderby=latest",
+  "searchPath": "/page/{page}/?s={query}&post_type=wp-manga",
+  "headers": {
+    "Referer": "https://exemplo-madara.site/",
+    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"
+  },
+  "selectors": {
+    "listItem": "div.page-item-detail, div.c-tabs-item__content",
+    "listTitle": "div.post-title h3 a, div.post-title h4 a, .post-title a",
+    "listUrl": "div.post-title a",
+    "listCover": "div.item-thumb img, div.tab-thumb img",
+    "listCoverAttr": "data-src",
+    "nextPage": "a.nextpostslink, nav.navigation a.next",
+    "detailTitle": "div.post-title h1",
+    "detailAuthor": "div.author-content a",
+    "detailArtist": "div.artist-content a",
+    "detailDescription": "div.summary__content, div.description-summary p",
+    "detailStatus": "div.post-status div.summary-content",
+    "detailGenres": "div.genres-content a",
+    "detailCover": "div.summary_image img",
+    "detailCoverAttr": "data-src",
+    "chapterItem": "li.wp-manga-chapter",
+    "chapterTitle": "a",
+    "chapterUrl": "a",
+    "chapterDate": "span.chapter-release-date",
+    "chapterNumberRegex": "(?:cap[ií]tulo|cap\\.?|ch\\.?|chapter)\\s*([0-9]+(?:\\.[0-9]+)?)",
+    "pageImage": "div.reading-content img.wp-manga-chapter-img, div.page-break img",
+    "pageImageAttr": "data-src"
+  },
+  "notes": "Template de referência inativo por padrão. Duplique ou edite baseUrl e seletores diretamente no Gerenciador de Fontes do Zorak HQs para adicionar sites Madara WP, MangaStream, CSS genérico ou JSON API sem recompilar."
+}
