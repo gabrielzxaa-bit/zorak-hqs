@@ -287,15 +287,20 @@ class MangaRepository(
                 ?: return@withContext Result.failure(IllegalArgumentException("Obra original não encontrada."))
             val oldChapters = db.chapterDao().getChaptersForManga(oldMangaId)
             val oldChaptersById = oldChapters.associateBy { it.id }
+            val chapterProgressComparator = compareBy<ChapterEntity> { it.isRead }
+                .thenBy { it.lastPageRead }
+                .thenBy { it.id }
             val oldChaptersByNumber = oldChapters
                 .filter { it.chapterNumber >= 0f }
                 .groupBy { it.chapterNumber }
                 .mapValues { (_, list) ->
-                    list.maxWithOrNull(
-                        compareBy<ChapterEntity> { it.isRead }.thenBy { it.lastPageRead }
-                    ) ?: list.first()
+                    list.maxWithOrNull(chapterProgressComparator) ?: list.first()
                 }
-            val oldChaptersByNormTitle = oldChapters.associateBy { normalizeTitleKey(it.title) }
+            val oldChaptersByNormTitle = oldChapters
+                .groupBy { normalizeTitleKey(it.title) }
+                .mapValues { (_, list) ->
+                    list.maxWithOrNull(chapterProgressComparator) ?: list.first()
+                }
 
             val readNumbers = oldChapters
                 .filter { it.isRead && it.chapterNumber >= 0f }

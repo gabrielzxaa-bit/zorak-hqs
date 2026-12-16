@@ -215,6 +215,11 @@ class AdBlockAndDnsTest {
         val updatedDns = client.switchableDns.current()
         assertTrue(updatedDns is DnsOverHttps)
         assertNotSame(initialDns, updatedDns)
+
+        // Loopback hostnames must always delegate to system DNS rather than failing in DoH private-host guard
+        val loopbackAddresses = client.switchableDns.lookup("localhost")
+        assertTrue(loopbackAddresses.isNotEmpty())
+        assertTrue(loopbackAddresses.all { it.isLoopbackAddress })
     }
 
     @Test

@@ -15,6 +15,8 @@ import com.example.data.local.DownloadStatus
 import com.example.data.local.MangaEntity
 import com.example.data.local.SourceConfigEntity
 import com.example.data.local.TomoBirdDatabase
+import com.example.data.network.AdBlockEngine
+import com.example.data.network.DnsProvider
 import com.example.data.network.NetworkClient
 import com.example.data.repository.MangaRepository
 import com.example.data.repository.NaturalStringComparator
@@ -73,7 +75,11 @@ class LibraryDownloadsAndStorageTest {
             .allowMainThreadQueries()
             .build()
         storageManager = StorageManager(context)
-        networkClient = NetworkClient(allowLocalhostForTesting = true)
+        networkClient = NetworkClient(
+            adBlockEngine = AdBlockEngine(initialDefaultHosts = emptyList()),
+            initialDnsProvider = DnsProvider.SYSTEM_DNS,
+            allowLocalhostForTesting = true
+        )
         sourceRegistry = SourceRegistry(
             context = context,
             sourceConfigDao = db.sourceConfigDao(),

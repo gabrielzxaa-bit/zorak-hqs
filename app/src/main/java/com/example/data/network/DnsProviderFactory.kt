@@ -5,6 +5,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.net.InetAddress
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 enum class DnsProvider(
@@ -74,7 +75,16 @@ class SwitchableDns(initialDns: Dns = Dns.SYSTEM) : Dns {
 
     fun current(): Dns = currentDelegate
 
-    override fun lookup(hostname: String): List<InetAddress> = currentDelegate.lookup(hostname)
+    override fun lookup(hostname: String): List<InetAddress> {
+        val normalized = hostname.trim().lowercase(Locale.ROOT).trimEnd('.')
+        if (normalized == "localhost" ||
+            normalized == "localhost.localdomain" ||
+            normalized.endsWith(".localhost")
+        ) {
+            return Dns.SYSTEM.lookup(hostname)
+        }
+        return currentDelegate.lookup(hostname)
+    }
 }
 
 object DnsProviderFactory {

@@ -9,6 +9,8 @@ import android.graphics.Paint
 import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ReadingDirection
+import com.example.data.network.AdBlockEngine
+import com.example.data.network.DnsProvider
 import com.example.data.network.NetworkClient
 import com.example.data.sources.SourcePage
 import com.example.ui.screens.reader.DisplayReaderPage
@@ -45,7 +47,13 @@ class ReaderEngineTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        processor = PageImageProcessor(NetworkClient(allowLocalhostForTesting = true))
+        processor = PageImageProcessor(
+            NetworkClient(
+                adBlockEngine = AdBlockEngine(initialDefaultHosts = emptyList()),
+                initialDnsProvider = DnsProvider.SYSTEM_DNS,
+                allowLocalhostForTesting = true
+            )
+        )
         tempDir = File(context.cacheDir, "reader_test_pages").apply {
             deleteRecursively()
             mkdirs()

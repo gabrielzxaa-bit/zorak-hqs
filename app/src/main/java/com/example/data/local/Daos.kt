@@ -71,10 +71,10 @@ interface MangaDao {
 
 @Dao
 interface ChapterDao {
-    @Query("SELECT * FROM chapters WHERE mangaId = :mangaId ORDER BY chapterNumber DESC, uploadedAt DESC")
+    @Query("SELECT * FROM chapters WHERE mangaId = :mangaId ORDER BY chapterNumber DESC, uploadedAt DESC, id ASC")
     fun observeChapters(mangaId: String): Flow<List<ChapterEntity>>
 
-    @Query("SELECT * FROM chapters WHERE mangaId = :mangaId ORDER BY chapterNumber DESC, uploadedAt DESC")
+    @Query("SELECT * FROM chapters WHERE mangaId = :mangaId ORDER BY chapterNumber DESC, uploadedAt DESC, id ASC")
     suspend fun getChaptersForManga(mangaId: String): List<ChapterEntity>
 
     @Query("SELECT * FROM chapters WHERE id = :chapterId LIMIT 1")
@@ -139,10 +139,10 @@ interface ChapterDao {
 
 @Dao
 interface BookmarkDao {
-    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC, id DESC")
     fun observeAllBookmarks(): Flow<List<BookmarkEntity>>
 
-    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC, id DESC")
     suspend fun getAllBookmarks(): List<BookmarkEntity>
 
     @Query("SELECT * FROM bookmarks WHERE chapterId = :chapterId AND pageIndex = :pageIndex LIMIT 1")
@@ -157,7 +157,7 @@ interface BookmarkDao {
     @Query("DELETE FROM bookmarks WHERE chapterId = :chapterId AND pageIndex = :pageIndex")
     suspend fun deleteBookmarkAt(chapterId: String, pageIndex: Int)
 
-    @Query("SELECT * FROM bookmarks WHERE mangaId = :mangaId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM bookmarks WHERE mangaId = :mangaId ORDER BY createdAt DESC, id DESC")
     suspend fun getBookmarksForManga(mangaId: String): List<BookmarkEntity>
 
     @Update
@@ -186,10 +186,10 @@ interface DownloadDao {
     )
     fun observeAllTasks(): Flow<List<DownloadTaskEntity>>
 
-    @Query("SELECT * FROM download_tasks WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC")
+    @Query("SELECT * FROM download_tasks WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC, chapterId ASC")
     suspend fun getQueuedTasks(): List<DownloadTaskEntity>
 
-    @Query("SELECT * FROM download_tasks WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC LIMIT 1")
+    @Query("SELECT * FROM download_tasks WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC, chapterId ASC LIMIT 1")
     suspend fun getNextQueuedTask(): DownloadTaskEntity?
 
     @Query("SELECT * FROM download_tasks WHERE status = 'DOWNLOADING'")
@@ -261,13 +261,13 @@ interface SourceConfigDao {
 
 @Dao
 interface HistoryDao {
-    @Query("SELECT * FROM reading_history ORDER BY readAt DESC LIMIT 100")
+    @Query("SELECT * FROM reading_history ORDER BY readAt DESC, mangaId ASC LIMIT 100")
     fun observeHistory(): Flow<List<ReadingHistoryEntity>>
 
-    @Query("SELECT * FROM reading_history ORDER BY readAt DESC")
+    @Query("SELECT * FROM reading_history ORDER BY readAt DESC, mangaId ASC")
     suspend fun getAllHistory(): List<ReadingHistoryEntity>
 
-    @Query("SELECT * FROM reading_history ORDER BY readAt DESC LIMIT 1")
+    @Query("SELECT * FROM reading_history ORDER BY readAt DESC, mangaId ASC LIMIT 1")
     fun observeLatestRead(): Flow<ReadingHistoryEntity?>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
