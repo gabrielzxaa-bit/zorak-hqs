@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -83,6 +84,7 @@ import com.example.data.repository.ChapterReadSnapshot
 import com.example.data.repository.GlobalSearchSection
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceManga
+import com.example.ui.components.AdultContentBadge
 import com.example.ui.components.MangaCoverImage
 import com.example.ui.components.SourceErrorCard
 import com.example.ui.components.WebViewBypassDialog
@@ -114,7 +116,9 @@ data class MangaDetailUiState(
     val webViewBypassUrl: String? = null,
     val sortDescending: Boolean = true,
     val isMigrating: Boolean = false,
-    val migrationCandidates: List<GlobalSearchSection> = emptyList()
+    val migrationCandidates: List<GlobalSearchSection> = emptyList(),
+    val allowAdultContent: Boolean = false,
+    val discreetAdultMode: Boolean = false
 ) {
     val allChaptersRead: Boolean
         get() = totalCount > 0 && readCount >= totalCount
@@ -162,14 +166,15 @@ class MangaDetailViewModel(
             webViewUrl,
             isMigrating,
             migrationCandidates,
-            container.repository.downloadsFlow
-        ) { w, m, c, tasks ->
+            container.repository.downloadsFlow,
+            container.preferences.settingsFlow
+        ) { w, m, c, tasks, settings ->
             val statusMap = tasks
                 .filter { it.mangaId == mangaId }
                 .associate { t ->
                     t.chapterId to runCatching { DownloadStatus.valueOf(t.status) }.getOrDefault(DownloadStatus.QUEUED)
                 }
-            listOf(w, m, c, statusMap)
+            listOf(w, m, c, statusMap, settings.allowAdultContent, settings.discreetAdultMode)
         }
     ) { state, extras ->
         @Suppress("UNCHECKED_CAST")
@@ -177,7 +182,9 @@ class MangaDetailViewModel(
             webViewBypassUrl = extras[0] as String?,
             isMigrating = extras[1] as Boolean,
             migrationCandidates = extras[2] as List<GlobalSearchSection>,
-            activeDownloadStatuses = extras[3] as Map<String, DownloadStatus>
+            activeDownloadStatuses = extras[3] as Map<String, DownloadStatus>,
+            allowAdultContent = extras[4] as Boolean,
+            discreetAdultMode = extras[5] as Boolean
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MangaDetailUiState())
 
@@ -323,7 +330,8 @@ fun MangaDetailScreen(
     onBack: () -> Unit,
     onOpenReader: (mangaId: String, chapterId: String, startPage: Int) -> Unit,
     onMigratedToNewManga: (String) -> Unit,
-    onOpenWebViewResolver: (url: String, title: String) -> Unit
+    onOpenWebViewResolver: (url: String, title: String) -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -408,6 +416,77 @@ fun MangaDetailScreen(
             return@Scaffold
         }
 
+        if (manga.isAdult && !state.allowAdultContent) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("adult_restricted_notice")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Conteúdo restrito +18",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        AdultContentBadge()
+                        Text(
+                            text = "Conteúdo Restrito (+18)",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Esta obra foi classificada como conteúdo adulto (+18) e está bloqueada nas suas configurações atuais. Capas e capítulos não são exibidos enquanto o filtro estiver ativo.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("adult_restricted_back")
+                            ) {
+                                Text("Voltar")
+                            }
+                            Button(
+                                onClick = onOpenSettings,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("adult_restricted_settings")
+                            ) {
+                                Text("Configurações")
+                            }
+                        }
+                    }
+                }
+            }
+            return@Scaffold
+        }
+
         val nextChapterToRead = remember(state.chapters, manga.lastReadChapterId) {
             state.chapters.firstOrNull { it.id == manga.lastReadChapterId }
                 ?: state.chapters.sortedBy { it.chapterNumber }.firstOrNull { !it.isRead }
@@ -443,6 +522,8 @@ fun MangaDetailScreen(
                             coverUrl = manga.coverUrl,
                             contentDescription = manga.title,
                             headers = viewModel.sourceHeaders(manga.sourceId),
+                            isAdult = manga.isAdult,
+                            discreetMode = state.discreetAdultMode,
                             modifier = Modifier
                                 .width(114.dp)
                                 .height(166.dp)
@@ -489,6 +570,9 @@ fun MangaDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
+                                }
+                                if (manga.isAdult) {
+                                    AdultContentBadge()
                                 }
                             }
                             if (state.totalCount > 0) {

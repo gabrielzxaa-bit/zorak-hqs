@@ -15,4 +15,6 @@ object AppConstants {
     const val GALLERY_ALBUM_NAME = "Zorak HQs"
     const val DEFAULT_UPDATE_MANIFEST_URL =
         "https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/update-manifest.json"
+    const val DEFAULT_RANKING_API_URL =
+        "https://zorak-ranking-api.gabrielzxaa.workers.dev"
 }

@@ -65,6 +65,9 @@ interface MangaDao {
         downloadedCount: Int
     )
 
+    @Query("SELECT id FROM mangas WHERE isAdult = 1")
+    fun observeAdultMangaIds(): Flow<List<String>>
+
     @Query("DELETE FROM mangas WHERE id = :mangaId")
     suspend fun deleteManga(mangaId: String)
 }
@@ -153,7 +156,7 @@ interface ChapterDao {
                c.url AS chapterUrl, c.discoveredAt AS discoveredAt,
                c.uploadedAt AS uploadedAt, c.isNew AS isNew, c.isRead AS isRead,
                c.lastPageRead AS lastPageRead, c.isDownloaded AS isDownloaded,
-               c.scanlator AS scanlator
+               c.scanlator AS scanlator, m.isAdult AS isAdult
         FROM chapters c
         INNER JOIN mangas m ON c.mangaId = m.id
         WHERE m.inLibrary = 1
@@ -182,7 +185,8 @@ interface ChapterDao {
                m.coverUrl AS mangaCoverUrl,
                COUNT(*) AS newChaptersCount,
                MAX(c.discoveredAt) AS latestDiscoveredAt,
-               MAX(c.uploadedAt) AS latestUploadedAt
+               MAX(c.uploadedAt) AS latestUploadedAt,
+               m.isAdult AS isAdult
         FROM chapters c
         INNER JOIN mangas m ON c.mangaId = m.id
         WHERE m.inLibrary = 1 AND c.isNew = 1 AND c.isRead = 0
@@ -335,4 +339,25 @@ interface HistoryDao {
 
     @Query("DELETE FROM reading_history")
     suspend fun clearHistory()
+}
+
+@Dao
+interface RankingReadEventDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(event: RankingReadEventEntity): Long
+
+    @Query("SELECT * FROM ranking_read_events WHERE synced = 0 ORDER BY recordedAt ASC LIMIT :limit")
+    suspend fun getPendingEvents(limit: Int = 50): List<RankingReadEventEntity>
+
+    @Query("SELECT COUNT(*) FROM ranking_read_events WHERE synced = 0")
+    suspend fun countPendingEvents(): Int
+
+    @Query("UPDATE ranking_read_events SET synced = 1 WHERE chapterHash IN (:hashes)")
+    suspend fun markSynced(hashes: List<String>)
+
+    @Query("SELECT * FROM ranking_read_events WHERE chapterHash = :chapterHash LIMIT 1")
+    suspend fun getByHash(chapterHash: String): RankingReadEventEntity?
+
+    @Query("SELECT COUNT(*) FROM ranking_read_events")
+    suspend fun countAll(): Int
 }

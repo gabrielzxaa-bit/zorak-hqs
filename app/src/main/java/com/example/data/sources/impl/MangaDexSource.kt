@@ -8,6 +8,7 @@ import com.example.data.sources.SourceManga
 import com.example.data.sources.SourceMangaDetails
 import com.example.data.sources.SourcePage
 import com.example.data.sources.SourcePageResult
+import com.example.util.AdultContentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -27,7 +28,8 @@ import java.util.TimeZone
 class MangaDexSource(
     private val networkClient: NetworkClient,
     private val preferredLanguageProvider: () -> String = { "pt-br" },
-    apiBaseUrl: String = DEFAULT_BASE_URL
+    apiBaseUrl: String = DEFAULT_BASE_URL,
+    private val allowAdultContentProvider: () -> Boolean = { false }
 ) : MangaSource {
 
     override val id: String = SOURCE_ID
@@ -46,18 +48,20 @@ class MangaDexSource(
     override suspend fun getPopular(page: Int): SourcePageResult = withContext(Dispatchers.IO) {
         val offset = ((page - 1).coerceAtLeast(0)) * PAGE_SIZE
         val langQuery = buildAvailableLangQuery()
+        val ratingQuery = buildContentRatingQuery()
         val url = "$baseUrl/manga?limit=$PAGE_SIZE&offset=$offset" +
             "&hasAvailableChapters=true&order[followedCount]=desc&includes[]=cover_art" +
-            "&contentRating[]=safe&contentRating[]=suggestive$langQuery"
+            "$ratingQuery$langQuery"
         parseMangaListResponse(networkClient.executeGet(url, headers), offset)
     }
 
     override suspend fun getLatest(page: Int): SourcePageResult = withContext(Dispatchers.IO) {
         val offset = ((page - 1).coerceAtLeast(0)) * PAGE_SIZE
         val langQuery = buildAvailableLangQuery()
+        val ratingQuery = buildContentRatingQuery()
         val url = "$baseUrl/manga?limit=$PAGE_SIZE&offset=$offset" +
             "&hasAvailableChapters=true&order[latestUploadedChapter]=desc&includes[]=cover_art" +
-            "&contentRating[]=safe&contentRating[]=suggestive$langQuery"
+            "$ratingQuery$langQuery"
         parseMangaListResponse(networkClient.executeGet(url, headers), offset)
     }
 
@@ -68,7 +72,7 @@ class MangaDexSource(
     ): SourcePageResult = withContext(Dispatchers.IO) {
         val offset = ((page - 1).coerceAtLeast(0)) * PAGE_SIZE
         val sb = StringBuilder("$baseUrl/manga?limit=$PAGE_SIZE&offset=$offset&includes[]=cover_art")
-        sb.append("&contentRating[]=safe&contentRating[]=suggestive")
+        sb.append(buildContentRatingQuery())
         if (query.isNotBlank()) {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             sb.append("&title=$encoded")
@@ -110,6 +114,11 @@ class MangaDexSource(
             val tagAttrs = (tagEl as? JsonObject)?.get("attributes") as? JsonObject
             pickLocalizedText(tagAttrs?.get("name") as? JsonObject)
         }?.distinct().orEmpty()
+        val contentRating = attrs["contentRating"]?.jsonPrimitive?.contentOrNull
+        val isAdult = AdultContentFilter.isAdultMetadata(
+            tags = genres,
+            contentRating = contentRating
+        )
 
         SourceMangaDetails(
             sourceId = id,
@@ -120,7 +129,8 @@ class MangaDexSource(
             artist = artist,
             description = description,
             status = status,
-            genres = genres
+            genres = genres,
+            isAdult = isAdult
         )
     }
 
@@ -138,7 +148,7 @@ class MangaDexSource(
             guard++
             val feedUrl = "$baseUrl/manga/$mangaId/feed?limit=$limit&offset=$offset" +
                 "$langParams&order[chapter]=desc&order[volume]=desc" +
-                "&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica" +
+                "${buildContentRatingQuery()}" +
                 "&includeExternalUrl=0&includeEmptyPages=0" +
                 "&includes[]=scanlation_group"
             val root = json.parseToJsonElement(networkClient.executeGet(feedUrl, headers)).jsonObject
@@ -246,19 +256,35 @@ class MangaDexSource(
                 "https://uploads.mangadex.org/covers/$mangaId/$coverFile.256.jpg"
             } else ""
             val status = translateStatus(attrs["status"]?.jsonPrimitive?.contentOrNull)
+            val contentRating = attrs["contentRating"]?.jsonPrimitive?.contentOrNull
+            val tags = (attrs["tags"] as? JsonArray)?.mapNotNull { tagEl ->
+                val tagAttrs = (tagEl as? JsonObject)?.get("attributes") as? JsonObject
+                pickLocalizedText(tagAttrs?.get("name") as? JsonObject)
+            }.orEmpty()
+            val isAdult = AdultContentFilter.isAdultMetadata(
+                tags = tags,
+                contentRating = contentRating
+            )
 
             SourceManga(
                 sourceId = id,
                 url = mangaId,
                 title = title,
                 coverUrl = coverUrl,
-                subtitle = status
+                subtitle = status,
+                isAdult = isAdult
             )
         }
         return SourcePageResult(
             items = items,
             hasNextPage = (offset + items.size) < total && items.isNotEmpty()
         )
+    }
+
+    private fun buildContentRatingQuery(): String = if (allowAdultContentProvider()) {
+        "&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&contentRating[]=pornographic"
+    } else {
+        "&contentRating[]=safe&contentRating[]=suggestive"
     }
 
     private fun buildAvailableLangQuery(overrideLang: String? = null): String {

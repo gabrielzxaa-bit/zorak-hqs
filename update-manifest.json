@@ -22,5 +22,9 @@
     "pixKeyType": "Chave Aleatória",
     "recipientName": "Gabriel",
     "city": "SAO PAULO"
+  },
+  "ranking": {
+    "enabled": true,
+    "apiBaseUrl": "https://zorak-ranking-api.gabrielzxaa.workers.dev"
   }
 }

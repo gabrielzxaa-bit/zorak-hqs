@@ -19,6 +19,7 @@ import com.example.data.sources.SourceManga
 import com.example.data.sources.SourcePage
 import com.example.data.sources.SourcePageResult
 import com.example.data.sources.SourceRegistry
+import com.example.util.AdultContentFilter
 import com.example.worker.ChapterDownloadWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -38,7 +42,8 @@ data class UpdateCheckSummary(
     val newChaptersCount: Int,
     val updatedMangaTitles: List<String>,
     val updatedMangaCounts: Map<String, Int> = emptyMap(),
-    val failedCount: Int = 0
+    val failedCount: Int = 0,
+    val containsAdultUpdates: Boolean = false
 )
 
 data class CleanUpReadResult(
@@ -68,16 +73,50 @@ class MangaRepository(
     private val storageManager: StorageManager,
     private val preferences: AppPreferences? = null
 ) {
-    val libraryFlow: Flow<List<MangaEntity>> = db.mangaDao().observeLibrary()
+    private val allowAdultFlow: Flow<Boolean> =
+        preferences?.settingsFlow?.map { it.allowAdultContent }?.distinctUntilChanged()
+            ?: flowOf(false)
+
+    val adultMangaIdsFlow: Flow<Set<String>> = db.mangaDao().observeAdultMangaIds()
+        .map { it.toSet() }
+
+    val libraryFlow: Flow<List<MangaEntity>> = combine(
+        db.mangaDao().observeLibrary(),
+        allowAdultFlow
+    ) { list, allowAdult ->
+        if (allowAdult) list else list.filter { !it.isAdult }
+    }
     val readProgressFlow: Flow<Map<String, MangaReadProgress>> = db.chapterDao().observeReadProgressByManga()
         .map { list -> list.associateBy { it.mangaId } }
     val newChapterCountsFlow: Flow<Map<String, Int>> = db.chapterDao().observeNewChapterCounts()
         .map { list -> list.associate { it.mangaId to it.newCount } }
-    val groupedUpdatesFlow: Flow<List<MangaUpdateGroupItem>> = db.chapterDao().observeGroupedLibraryUpdates()
-    val updatesFlow: Flow<List<ChapterUpdateItem>> = db.chapterDao().observeLibraryUpdates()
-    val historyFlow: Flow<List<ReadingHistoryEntity>> = db.historyDao().observeHistory()
-    val latestReadFlow: Flow<ReadingHistoryEntity?> = db.historyDao().observeLatestRead()
-    val bookmarksFlow: Flow<List<BookmarkEntity>> = db.bookmarkDao().observeAllBookmarks()
+    val groupedUpdatesFlow: Flow<List<MangaUpdateGroupItem>> = combine(
+        db.chapterDao().observeGroupedLibraryUpdates(),
+        allowAdultFlow
+    ) { list, allowAdult ->
+        if (allowAdult) list else list.filter { !it.isAdult }
+    }
+    val updatesFlow: Flow<List<ChapterUpdateItem>> = combine(
+        db.chapterDao().observeLibraryUpdates(),
+        allowAdultFlow
+    ) { list, allowAdult ->
+        if (allowAdult) list else list.filter { !it.isAdult }
+    }
+    val historyFlow: Flow<List<ReadingHistoryEntity>> = combine(
+        db.historyDao().observeHistory(),
+        adultMangaIdsFlow,
+        allowAdultFlow
+    ) { list, adultIds, allowAdult ->
+        if (allowAdult) list else list.filter { it.mangaId !in adultIds }
+    }
+    val latestReadFlow: Flow<ReadingHistoryEntity?> = historyFlow.map { it.firstOrNull() }
+    val bookmarksFlow: Flow<List<BookmarkEntity>> = combine(
+        db.bookmarkDao().observeAllBookmarks(),
+        adultMangaIdsFlow,
+        allowAdultFlow
+    ) { list, adultIds, allowAdult ->
+        if (allowAdult) list else list.filter { it.mangaId !in adultIds }
+    }
     val downloadsFlow: Flow<List<DownloadTaskEntity>> = db.downloadDao().observeAllTasks()
 
     fun observeManga(mangaId: String): Flow<MangaEntity?> = db.mangaDao().observeManga(mangaId)
@@ -96,16 +135,29 @@ class MangaRepository(
         db.chapterDao().getChaptersForManga(mangaId)
     }
 
+    private suspend fun isAdultAllowedNow(): Boolean =
+        runCatching { preferences?.settingsFlow?.first()?.allowAdultContent }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull() ?: false
+
     suspend fun ensureMangaPreviewSaved(sourceManga: SourceManga): MangaEntity = withContext(Dispatchers.IO) {
         val existing = db.mangaDao().getManga(sourceManga.compositeId)
-        if (existing != null) return@withContext existing
+        if (existing != null) {
+            if (sourceManga.isAdult && !existing.isAdult) {
+                val updated = existing.copy(isAdult = true)
+                db.mangaDao().upsertManga(updated)
+                return@withContext updated
+            }
+            return@withContext existing
+        }
         val entity = MangaEntity(
             id = sourceManga.compositeId,
             sourceId = sourceManga.sourceId,
             url = sourceManga.url,
             title = sourceManga.title,
             coverUrl = sourceManga.coverUrl,
-            status = sourceManga.subtitle.ifBlank { "Desconhecido" }
+            status = sourceManga.subtitle.ifBlank { "Desconhecido" },
+            isAdult = sourceManga.isAdult
         )
         db.mangaDao().upsertManga(entity)
         entity
@@ -114,13 +166,17 @@ class MangaRepository(
     suspend fun fetchPopular(sourceId: String, page: Int): SourcePageResult = withContext(Dispatchers.IO) {
         val source = sourceRegistry.getSourceById(sourceId)
             ?: throw IllegalStateException("Fonte '$sourceId' não encontrada.")
-        source.getPopular(page)
+        val allowAdult = isAdultAllowedNow()
+        val result = source.getPopular(page)
+        if (allowAdult) result else result.copy(items = result.items.filter { !it.isAdult })
     }
 
     suspend fun fetchLatest(sourceId: String, page: Int): SourcePageResult = withContext(Dispatchers.IO) {
         val source = sourceRegistry.getSourceById(sourceId)
             ?: throw IllegalStateException("Fonte '$sourceId' não encontrada.")
-        source.getLatest(page)
+        val allowAdult = isAdultAllowedNow()
+        val result = source.getLatest(page)
+        if (allowAdult) result else result.copy(items = result.items.filter { !it.isAdult })
     }
 
     suspend fun searchInSource(
@@ -131,21 +187,25 @@ class MangaRepository(
     ): SourcePageResult = withContext(Dispatchers.IO) {
         val source = sourceRegistry.getSourceById(sourceId)
             ?: throw IllegalStateException("Fonte '$sourceId' não encontrada.")
-        source.search(query, page, filters)
+        val allowAdult = isAdultAllowedNow()
+        val result = source.search(query, page, filters)
+        if (allowAdult) result else result.copy(items = result.items.filter { !it.isAdult })
     }
 
     suspend fun globalSearch(query: String, filters: SearchFilters): List<GlobalSearchSection> =
         withContext(Dispatchers.IO) {
             val active = sourceRegistry.getActiveSources()
+            val allowAdult = isAdultAllowedNow()
             coroutineScope {
                 active.map { reg ->
                     async {
                         try {
                             val result = reg.source.search(query, 1, filters)
+                            val filteredItems = if (allowAdult) result.items else result.items.filter { !it.isAdult }
                             GlobalSearchSection(
                                 sourceId = reg.config.id,
                                 sourceName = reg.config.name,
-                                items = result.items,
+                                items = filteredItems,
                                 sourceHeaders = reg.source.headers
                             )
                         } catch (ce: CancellationException) {
@@ -226,6 +286,10 @@ class MangaRepository(
                 current.lastUpdatedAt
             }
 
+            val detectedAdult = current.isAdult ||
+                details.isAdult ||
+                AdultContentFilter.isAdultTags(details.genres)
+
             val updatedManga = current.copy(
                 title = details.title.ifBlank { current.title },
                 coverUrl = details.coverUrl.ifBlank { current.coverUrl },
@@ -234,7 +298,8 @@ class MangaRepository(
                 description = details.description.ifBlank { current.description },
                 status = details.status.ifBlank { current.status },
                 genres = if (details.genres.isNotEmpty()) details.genres.joinToString(", ") else current.genres,
-                lastUpdatedAt = resolvedLastUpdatedAt
+                lastUpdatedAt = resolvedLastUpdatedAt,
+                isAdult = detectedAdult
             )
             db.mangaDao().upsertManga(updatedManga)
             recalculateMangaCounters(mangaId, updatedAt = resolvedLastUpdatedAt)
@@ -246,34 +311,47 @@ class MangaRepository(
         }
     }
 
-    suspend fun checkAllLibraryUpdates(): UpdateCheckSummary = withContext(Dispatchers.IO) {
-        val library = db.mangaDao().getLibraryList().filter { !it.isLocal }
-        var totalNew = 0
-        var failedCount = 0
-        val updatedTitles = mutableListOf<String>()
-        val updatedCounts = LinkedHashMap<String, Int>()
-        library.forEach { manga ->
-            coroutineContext.ensureActive()
-            val result = syncMangaDetailsAndChapters(manga.id)
-            if (result.isFailure) {
-                failedCount++
-            } else {
-                val count = result.getOrDefault(0)
-                if (count > 0) {
-                    totalNew += count
-                    updatedTitles.add(manga.title)
-                    updatedCounts[manga.title] = (updatedCounts[manga.title] ?: 0) + count
+    suspend fun checkAllLibraryUpdates(allowAdultContent: Boolean? = null): UpdateCheckSummary =
+        withContext(Dispatchers.IO) {
+            val effectiveAllowAdult = allowAdultContent ?: isAdultAllowedNow()
+            val library = db.mangaDao().getLibraryList()
+                .filter { !it.isLocal && (effectiveAllowAdult || !it.isAdult) }
+            var totalNew = 0
+            var failedCount = 0
+            var containsAdultUpdates = false
+            val updatedTitles = mutableListOf<String>()
+            val updatedCounts = LinkedHashMap<String, Int>()
+            library.forEach { manga ->
+                coroutineContext.ensureActive()
+                val result = syncMangaDetailsAndChapters(manga.id)
+                if (result.isFailure) {
+                    failedCount++
+                } else {
+                    val count = result.getOrDefault(0)
+                    if (count > 0) {
+                        val refreshedManga = db.mangaDao().getManga(manga.id)
+                        val isAdultManga = refreshedManga?.isAdult ?: manga.isAdult
+                        if (!effectiveAllowAdult && isAdultManga) {
+                            return@forEach
+                        }
+                        if (isAdultManga) {
+                            containsAdultUpdates = true
+                        }
+                        totalNew += count
+                        updatedTitles.add(manga.title)
+                        updatedCounts[manga.title] = (updatedCounts[manga.title] ?: 0) + count
+                    }
                 }
             }
+            UpdateCheckSummary(
+                checkedMangas = library.size,
+                newChaptersCount = totalNew,
+                updatedMangaTitles = updatedTitles,
+                updatedMangaCounts = updatedCounts,
+                failedCount = failedCount,
+                containsAdultUpdates = containsAdultUpdates
+            )
         }
-        UpdateCheckSummary(
-            checkedMangas = library.size,
-            newChaptersCount = totalNew,
-            updatedMangaTitles = updatedTitles,
-            updatedMangaCounts = updatedCounts,
-            failedCount = failedCount
-        )
-    }
 
     suspend fun toggleLibrary(mangaId: String): Boolean = withContext(Dispatchers.IO) {
         val manga = db.mangaDao().getManga(mangaId) ?: return@withContext false
@@ -345,7 +423,8 @@ class MangaRepository(
                 lastUpdatedAt = now,
                 lastReadAt = oldManga.lastReadAt,
                 lastReadChapterTitle = oldManga.lastReadChapterTitle,
-                lastReadPage = oldManga.lastReadPage
+                lastReadPage = oldManga.lastReadPage,
+                isAdult = oldManga.isAdult || details.isAdult || AdultContentFilter.isAdultTags(details.genres)
             )
 
             val existingTargetChapters = db.chapterDao().getChaptersForManga(newMangaId).associateBy { it.id }

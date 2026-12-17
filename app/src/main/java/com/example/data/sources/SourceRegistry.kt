@@ -29,7 +29,8 @@ class SourceRegistry(
     private val context: Context,
     private val sourceConfigDao: SourceConfigDao,
     private val networkClient: NetworkClient,
-    preferredLanguageProvider: () -> String
+    preferredLanguageProvider: () -> String,
+    allowAdultContentProvider: () -> Boolean = { false }
 ) {
     val json = Json {
         ignoreUnknownKeys = true
@@ -39,7 +40,11 @@ class SourceRegistry(
     }
 
     private val nativeSources: Map<String, MangaSource> = linkedMapOf(
-        MangaDexSource.SOURCE_ID to MangaDexSource(networkClient, preferredLanguageProvider),
+        MangaDexSource.SOURCE_ID to MangaDexSource(
+            networkClient = networkClient,
+            preferredLanguageProvider = preferredLanguageProvider,
+            allowAdultContentProvider = allowAdultContentProvider
+        ),
         NexusToonsSource.SOURCE_ID to NexusToonsSource(networkClient),
         MangaFireSource.SOURCE_ID to MangaFireSource(networkClient, preferredLanguageProvider)
     )

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -12,9 +14,10 @@ import androidx.room.RoomDatabase
         BookmarkEntity::class,
         DownloadTaskEntity::class,
         SourceConfigEntity::class,
-        ReadingHistoryEntity::class
+        ReadingHistoryEntity::class,
+        RankingReadEventEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class TomoBirdDatabase : RoomDatabase() {
@@ -24,8 +27,25 @@ abstract class TomoBirdDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun sourceConfigDao(): SourceConfigDao
     abstract fun historyDao(): HistoryDao
+    abstract fun rankingReadEventDao(): RankingReadEventDao
 
     companion object {
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE mangas ADD COLUMN isAdult INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ranking_read_events` (
+                        `chapterHash` TEXT NOT NULL,
+                        `recordedAt` INTEGER NOT NULL,
+                        `synced` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`chapterHash`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: TomoBirdDatabase? = null
 
@@ -35,7 +55,10 @@ abstract class TomoBirdDatabase : RoomDatabase() {
                     context.applicationContext,
                     TomoBirdDatabase::class.java,
                     "tomobird.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

@@ -27,6 +27,7 @@ object NotificationHelper {
     const val EXTRA_NAV_TAB = "extra_nav_tab"
     const val TAB_UPDATES = "updates"
     const val TAB_DOWNLOADS = "downloads"
+    const val DISCREET_UPDATES_TEXT = "Novos capítulos disponíveis na sua biblioteca"
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -95,7 +96,8 @@ object NotificationHelper {
         context: Context,
         newCount: Int,
         sampleTitles: List<String>,
-        updatedMangaCounts: Map<String, Int> = emptyMap()
+        updatedMangaCounts: Map<String, Int> = emptyMap(),
+        maskTitles: Boolean = false
     ) {
         if (newCount <= 0) return
         if (!canPostNotifications(context)) return
@@ -110,6 +112,25 @@ object NotificationHelper {
 
         val manager = NotificationManagerCompat.from(context)
         val contentIntent = createTabPendingIntent(context, TAB_UPDATES, UPDATES_NOTIFICATION_ID)
+
+        if (maskTitles) {
+            val discreetNotification = NotificationCompat.Builder(context, CHANNEL_UPDATES)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle(AppConstants.APP_NAME)
+                .setContentText(DISCREET_UPDATES_TEXT)
+                .setNumber(newCount)
+                .setGroup(GROUP_KEY_UPDATES)
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            try {
+                manager.notify(UPDATES_NOTIFICATION_ID, discreetNotification)
+            } catch (_: SecurityException) {
+                // Permission revoked concurrently at runtime
+            }
+            return
+        }
 
         val entries: List<Pair<String, Int>> = if (updatedMangaCounts.isNotEmpty()) {
             updatedMangaCounts.entries.map { it.key to it.value }

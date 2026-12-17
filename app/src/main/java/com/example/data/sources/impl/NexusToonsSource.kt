@@ -9,6 +9,7 @@ import com.example.data.sources.SourceManga
 import com.example.data.sources.SourceMangaDetails
 import com.example.data.sources.SourcePage
 import com.example.data.sources.SourcePageResult
+import com.example.util.AdultContentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -108,6 +110,7 @@ class NexusToonsSource(
         val description = obj["description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val status = translateStatus(obj["status"]?.jsonPrimitive?.contentOrNull)
         val genres = extractGenres(obj["categories"] as? JsonArray)
+        val isAdult = detectAdultFromObject(obj, genres)
 
         SourceMangaDetails(
             sourceId = id,
@@ -118,7 +121,8 @@ class NexusToonsSource(
             artist = artist,
             description = description,
             status = status,
-            genres = genres
+            genres = genres,
+            isAdult = isAdult
         )
     }
 
@@ -225,13 +229,16 @@ class NexusToonsSource(
 
             val cover = resolveImageUrl((obj["coverImage"] as? JsonPrimitive)?.contentOrNull)
             val status = translateStatus((obj["status"] as? JsonPrimitive)?.contentOrNull)
+            val itemGenres = extractGenres(obj["categories"] as? JsonArray)
+            val isAdult = detectAdultFromObject(obj, itemGenres)
 
             SourceManga(
                 sourceId = id,
                 url = "$baseUrl/manga/$slug",
                 title = title,
                 coverUrl = cover,
-                subtitle = status
+                subtitle = status,
+                isAdult = isAdult
             )
         }.distinctBy { it.url }
 
@@ -258,11 +265,32 @@ class NexusToonsSource(
     private fun extractGenres(categories: JsonArray?): List<String> {
         if (categories == null) return emptyList()
         return categories.mapNotNull { item ->
-            val obj = item as? JsonObject ?: return@mapNotNull null
-            val nested = obj["category"] as? JsonObject
-            (nested?.get("name") as? JsonPrimitive)?.contentOrNull?.trim()
-                ?: (obj["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+            when (item) {
+                is JsonPrimitive -> item.contentOrNull?.trim()
+                is JsonObject -> {
+                    val nested = item["category"] as? JsonObject
+                    (nested?.get("name") as? JsonPrimitive)?.contentOrNull?.trim()
+                        ?: (item["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+                }
+                else -> null
+            }
         }.filter { it.isNotBlank() }.distinct()
+    }
+
+    private fun detectAdultFromObject(obj: JsonObject, genres: List<String>): Boolean {
+        val explicitFlag = (obj["isAdult"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (obj["adult"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (obj["nsfw"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (obj["isNsfw"] as? JsonPrimitive)?.booleanOrNull == true
+        val rating = (obj["contentRating"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["ageRating"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["rating"] as? JsonPrimitive)?.contentOrNull
+        val extraTags = extractGenres(obj["genres"] as? JsonArray) + extractGenres(obj["tags"] as? JsonArray)
+        return AdultContentFilter.isAdultMetadata(
+            tags = genres + extraTags,
+            contentRating = rating,
+            explicitAdultFlag = explicitFlag
+        )
     }
 
     private fun extractSlug(urlOrSlug: String): String {

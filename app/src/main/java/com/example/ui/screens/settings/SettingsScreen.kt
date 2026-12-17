@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shield
@@ -187,6 +189,22 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setTapZonesEnabled(enabled: Boolean) = viewModelScope.launch { container.preferences.setTapZonesEnabled(enabled) }
     fun setAutoCheckUpdatesOnStart(enabled: Boolean) = viewModelScope.launch {
         container.preferences.setAutoCheckUpdatesOnStart(enabled)
+    }
+
+    fun setAllowAdultContent(enabled: Boolean) = viewModelScope.launch {
+        container.preferences.setAllowAdultContent(enabled)
+    }
+
+    fun setDiscreetAdultMode(enabled: Boolean) = viewModelScope.launch {
+        container.preferences.setDiscreetAdultMode(enabled)
+    }
+
+    fun setRankingEnabled(enabled: Boolean) = viewModelScope.launch {
+        container.preferences.setRankingEnabled(enabled)
+        _events.emit(
+            if (enabled) "Participação no Ranking de Leitores ativada."
+            else "Participação no Ranking de Leitores desativada."
+        )
     }
 
     fun clearIgnoredAppVersion() = viewModelScope.launch {
@@ -372,6 +390,7 @@ fun SettingsScreen(
     var userAgentDraft by remember(settings.globalUserAgent) { mutableStateOf(settings.globalUserAgent) }
     var customDohDraft by remember(settings.customDohUrl) { mutableStateOf(settings.customDohUrl) }
     var customRuleDomainDraft by remember { mutableStateOf("") }
+    var showAgeGateDialog by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -493,6 +512,46 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // 1.5 Conteúdo Adulto (+18)
+            item(key = "adult_content") {
+                SettingsSectionCard(title = "Conteúdo Adulto (+18)", icon = Icons.Default.Lock) {
+                    SettingsSwitchRow(
+                        title = "Exibir conteúdo adulto (+18)",
+                        subtitle = "Bloqueado por padrão. Ao desativar, obras +18 ficam ocultas sem apagar seus dados locais",
+                        checked = settings.allowAdultContent,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                showAgeGateDialog = true
+                            } else {
+                                viewModel.setAllowAdultContent(false)
+                            }
+                        },
+                        switchTestTag = "settings_adult_toggle"
+                    )
+                    SettingsSwitchRow(
+                        title = "Modo discreto",
+                        subtitle = "Aplica desfoque/cobertura escura nas capas +18 e oculta títulos em notificações",
+                        checked = settings.allowAdultContent && settings.discreetAdultMode,
+                        enabled = settings.allowAdultContent,
+                        onCheckedChange = viewModel::setDiscreetAdultMode,
+                        switchTestTag = "settings_discreet_adult_toggle"
+                    )
+                }
+            }
+
+            // 1.6 Ranking de Leitores (Anônimo / Zero-PII)
+            item(key = "ranking_settings") {
+                SettingsSectionCard(title = "Ranking de Leitores", icon = Icons.Default.Leaderboard) {
+                    SettingsSwitchRow(
+                        title = "Participar do Ranking de Leitores",
+                        subtitle = "Envia apenas um ID aleatório anônimo, seu apelido e hashes irreversíveis (SHA-256) de capítulos lidos organicamente. Zero títulos, URLs ou dados pessoais",
+                        checked = settings.rankingEnabled,
+                        onCheckedChange = viewModel::setRankingEnabled,
+                        switchTestTag = "settings_ranking_toggle"
+                    )
                 }
             }
 
@@ -1143,6 +1202,45 @@ fun SettingsScreen(
         }
     }
 
+    if (showAgeGateDialog) {
+        AlertDialog(
+            onDismissRequest = { showAgeGateDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Verificação de Idade (+18)") },
+            text = {
+                Text(
+                    text = "Ao ativar esta opção, o aplicativo poderá exibir obras classificadas como conteúdo adulto (+18) nos catálogos e na sua biblioteca. Confirme que você possui 18 anos ou mais para continuar.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAgeGateDialog = false
+                        viewModel.setAllowAdultContent(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary
+                    ),
+                    modifier = Modifier.testTag("age_gate_confirm_button")
+                ) {
+                    Text("Confirmo ter 18 anos ou mais")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAgeGateDialog = false },
+                    modifier = Modifier.testTag("age_gate_cancel_button")
+                ) {
+                    Text("Cancelar")
+                }
+            },
+            modifier = Modifier.testTag("age_gate_dialog")
+        )
+    }
+
     // Post-Import Backup Summary Dialog
     state.lastImportSummary?.let { summary ->
         AlertDialog(
@@ -1212,7 +1310,9 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    switchTestTag: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -1222,9 +1322,22 @@ private fun SettingsSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
+        )
     }
 }

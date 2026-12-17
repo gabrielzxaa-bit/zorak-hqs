@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -91,6 +92,8 @@ import com.example.ui.screens.legal.LegalScreen
 import com.example.ui.screens.legal.SupportDeveloperScreen
 import com.example.ui.screens.library.LibraryScreen
 import com.example.ui.screens.library.LibraryViewModel
+import com.example.ui.screens.ranking.RankingScreen
+import com.example.ui.screens.ranking.RankingViewModel
 import com.example.ui.screens.reader.ReaderScreen
 import com.example.ui.screens.reader.ReaderViewModel
 import com.example.ui.screens.reader.VolumeKeyAction
@@ -120,6 +123,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object ExploreRoute
 @Serializable data object UpdatesRoute
 @Serializable data object DownloadsRoute
+@Serializable data object RankingRoute
 @Serializable data object SettingsRoute
 @Serializable data object SourceManagerRoute
 @Serializable data class SourceTesterRoute(val sourceId: String)
@@ -455,6 +459,24 @@ private fun ZorakHqsAppRoot(
                     )
 
                     NavigationDrawerItem(
+                        label = { Text("Ranking") },
+                        selected = currentDest?.hasRoute<RankingRoute>() == true,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            navController.navigate(RankingRoute) { launchSingleTop = true }
+                        },
+                        icon = { Icon(Icons.Default.Leaderboard, contentDescription = null) },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .testTag("drawer_ranking")
+                    )
+
+                    NavigationDrawerItem(
                         label = { Text("Downloads") },
                         selected = currentDest?.hasRoute<DownloadsRoute>() == true,
                         onClick = {
@@ -687,6 +709,17 @@ private fun ZorakHqsAppRoot(
                                 )
                             }
 
+                            composable<RankingRoute> {
+                                val vm: RankingViewModel = viewModel(factory = RankingViewModel.factory(container))
+                                RankingScreen(
+                                    viewModel = vm,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenSettings = {
+                                        navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                    }
+                                )
+                            }
+
                             composable<SettingsRoute> {
                                 val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
                                 SettingsScreen(
@@ -766,7 +799,10 @@ private fun ZorakHqsAppRoot(
                                             popUpTo<MangaDetailRoute> { inclusive = true }
                                         }
                                     },
-                                    onOpenWebViewResolver = openWebViewResolver
+                                    onOpenWebViewResolver = openWebViewResolver,
+                                    onOpenSettings = {
+                                        navController.navigate(SettingsRoute) { launchSingleTop = true }
+                                    }
                                 )
                             }
 

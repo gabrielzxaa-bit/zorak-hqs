@@ -1,6 +1,7 @@
 package com.example.data.sources
 
 import com.example.data.network.NetworkClient
+import com.example.util.AdultContentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -264,11 +265,25 @@ class JsonConfigSource(
         if (title.isBlank() || rawUrl.isBlank()) return null
 
         val coverUrl = extractImageUrl(imgEl, sel.listCoverAttr)
+        val badgeTexts = buildList {
+            element.select(".manga-title-badges, .badge, .adult, span.adult, .mg_genres a, .genres-content a, .post-on, .meta-item")
+                .forEach { badge ->
+                    val txt = badge.text().trim()
+                    if (txt.isNotBlank()) add(txt)
+                    val cls = badge.className().trim()
+                    if (cls.isNotBlank()) add(cls)
+                }
+            if (element.hasClass("adult") || element.hasClass("nsfw") || element.hasClass("hentai")) {
+                add("adult")
+            }
+        }
+        val isAdult = AdultContentFilter.isAdultTags(badgeTexts)
         return SourceManga(
             sourceId = id,
             url = resolveUrl(rawUrl),
             title = title,
-            coverUrl = coverUrl
+            coverUrl = coverUrl,
+            isAdult = isAdult
         )
     }
 
@@ -285,6 +300,13 @@ class JsonConfigSource(
         } else emptyList()
         val coverEl = if (sel.detailCover.isNotBlank()) document.selectFirst(sel.detailCover) else null
         val cover = extractImageUrl(coverEl, sel.detailCoverAttr)
+        val detailBadges = document.select(".manga-title-badges, .badge, span.adult, .post-content_item:contains(Adult), .post-content_item:contains(Classificação)")
+            .map { it.text().trim() }
+            .filter { it.isNotBlank() }
+        val isAdult = AdultContentFilter.isAdultMetadata(
+            tags = genres,
+            badges = detailBadges
+        )
 
         return SourceMangaDetails(
             sourceId = id,
@@ -295,7 +317,8 @@ class JsonConfigSource(
             artist = artist,
             description = description,
             status = status,
-            genres = genres
+            genres = genres,
+            isAdult = isAdult
         )
     }
 
@@ -350,11 +373,23 @@ class JsonConfigSource(
             val title = (traverseJsonPath(obj, sel.jsonTitleField) as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
             val itemUrl = (traverseJsonPath(obj, sel.jsonUrlField) as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
             val cover = (traverseJsonPath(obj, sel.jsonCoverField) as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+            val itemAdultFlag = (obj["isAdult"] as? JsonPrimitive)?.booleanOrNull == true ||
+                (obj["nsfw"] as? JsonPrimitive)?.booleanOrNull == true ||
+                (obj["adult"] as? JsonPrimitive)?.booleanOrNull == true
+            val itemRating = (obj["contentRating"] as? JsonPrimitive)?.contentOrNull
+                ?: (obj["rating"] as? JsonPrimitive)?.contentOrNull
+            val itemGenres = extractJsonTagList(traverseJsonPath(obj, sel.jsonGenresField))
+            val isAdult = AdultContentFilter.isAdultMetadata(
+                tags = itemGenres,
+                contentRating = itemRating,
+                explicitAdultFlag = itemAdultFlag
+            )
             if (title.isBlank() || itemUrl.isBlank()) null else SourceManga(
                 sourceId = id,
                 url = resolveUrl(itemUrl),
                 title = title,
-                coverUrl = if (cover.isNotBlank()) resolveUrl(cover) else ""
+                coverUrl = if (cover.isNotBlank()) resolveUrl(cover) else "",
+                isAdult = isAdult
             )
         }.distinctBy { it.url }
 
@@ -379,23 +414,17 @@ class JsonConfigSource(
         val description = (traverseJsonPath(detailObj, sel.jsonDescriptionField) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         val status = (traverseJsonPath(detailObj, sel.jsonStatusField) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             .ifBlank { "Desconhecido" }
-        val genresEl = traverseJsonPath(detailObj, sel.jsonGenresField)
-        val genres = when (genresEl) {
-            is JsonArray -> genresEl.mapNotNull { item ->
-                when (item) {
-                    is JsonPrimitive -> item.contentOrNull?.trim()
-                    is JsonObject -> (item["name"] as? JsonPrimitive)?.contentOrNull?.trim()
-                        ?: (item["title"] as? JsonPrimitive)?.contentOrNull?.trim()
-                    else -> null
-                }?.takeIf(String::isNotBlank)
-            }.distinct()
-            is JsonPrimitive -> genresEl.contentOrNull.orEmpty()
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-            else -> emptyList()
-        }
+        val genres = extractJsonTagList(traverseJsonPath(detailObj, sel.jsonGenresField))
+        val explicitAdult = (detailObj["isAdult"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (detailObj["nsfw"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (detailObj["adult"] as? JsonPrimitive)?.booleanOrNull == true
+        val contentRating = (detailObj["contentRating"] as? JsonPrimitive)?.contentOrNull
+            ?: (detailObj["rating"] as? JsonPrimitive)?.contentOrNull
+        val isAdult = AdultContentFilter.isAdultMetadata(
+            tags = genres,
+            contentRating = contentRating,
+            explicitAdultFlag = explicitAdult
+        )
 
         SourceMangaDetails(
             sourceId = id,
@@ -406,7 +435,8 @@ class JsonConfigSource(
             artist = artist,
             description = description,
             status = status,
-            genres = genres
+            genres = genres,
+            isAdult = isAdult
         )
     }
 
@@ -466,6 +496,23 @@ class JsonConfigSource(
         }.distinct().mapIndexed { idx, imgUrl ->
             SourcePage(index = idx, imageUrl = imgUrl, headers = headers)
         }
+    }
+
+    private fun extractJsonTagList(el: JsonElement?): List<String> = when (el) {
+        is JsonArray -> el.mapNotNull { item ->
+            when (item) {
+                is JsonPrimitive -> item.contentOrNull?.trim()
+                is JsonObject -> (item["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+                    ?: (item["title"] as? JsonPrimitive)?.contentOrNull?.trim()
+                else -> null
+            }?.takeIf(String::isNotBlank)
+        }.distinct()
+        is JsonPrimitive -> el.contentOrNull.orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        else -> emptyList()
     }
 
     private fun traverseJsonPath(root: JsonElement, path: String): JsonElement? {

@@ -14,10 +14,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.network.AdBlockEngine
 import com.example.data.network.DnsProvider
 import com.example.data.update.DonationConfig
+import com.example.data.update.RankingOtaConfig
 import com.example.ui.theme.AppThemeMode
 import com.example.util.AppConstants
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "tomobird_settings")
 
@@ -51,6 +56,12 @@ data class PixDonationData(
     val pixKeyType: String = AppConstants.PIX_KEY_TYPE,
     val recipientName: String = AppConstants.PIX_RECIPIENT_NAME,
     val city: String = AppConstants.PIX_CITY
+)
+
+data class RankingIdentity(
+    val readerId: String,
+    val readerSecret: String,
+    val nickname: String
 )
 
 data class UserSettings(
@@ -90,7 +101,15 @@ data class UserSettings(
     val installedAdblockVersion: Int = 0,
     val autoCheckUpdatesOnStart: Boolean = true,
     val ignoredAppVersionCode: Int = 0,
-    val donationPix: PixDonationData = PixDonationData()
+    val donationPix: PixDonationData = PixDonationData(),
+    val allowAdultContent: Boolean = false,
+    val discreetAdultMode: Boolean = false,
+    val rankingEnabled: Boolean = true,
+    val rankingOtaEnabled: Boolean = true,
+    val rankingApiBaseUrl: String = AppConstants.DEFAULT_RANKING_API_URL,
+    val rankingReaderId: String = "",
+    val rankingReaderSecret: String = "",
+    val rankingNickname: String = ""
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =
@@ -141,6 +160,14 @@ class AppPreferences(private val context: Context) {
         val DONATION_PIX_KEY_TYPE = stringPreferencesKey("donation_pix_key_type")
         val DONATION_RECIPIENT_NAME = stringPreferencesKey("donation_recipient_name")
         val DONATION_CITY = stringPreferencesKey("donation_city")
+        val ALLOW_ADULT_CONTENT = booleanPreferencesKey("allow_adult_content")
+        val DISCREET_ADULT_MODE = booleanPreferencesKey("discreet_adult_mode")
+        val RANKING_ENABLED = booleanPreferencesKey("ranking_enabled")
+        val RANKING_OTA_ENABLED = booleanPreferencesKey("ranking_ota_enabled")
+        val RANKING_API_BASE_URL = stringPreferencesKey("ranking_api_base_url")
+        val RANKING_READER_ID = stringPreferencesKey("ranking_reader_id")
+        val RANKING_READER_SECRET = stringPreferencesKey("ranking_reader_secret")
+        val RANKING_NICKNAME = stringPreferencesKey("ranking_nickname")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -194,7 +221,19 @@ class AppPreferences(private val context: Context) {
                 pixKeyType = prefs[Keys.DONATION_PIX_KEY_TYPE],
                 recipientName = prefs[Keys.DONATION_RECIPIENT_NAME],
                 city = prefs[Keys.DONATION_CITY]
-            )
+            ),
+            allowAdultContent = prefs[Keys.ALLOW_ADULT_CONTENT] ?: false,
+            discreetAdultMode = prefs[Keys.DISCREET_ADULT_MODE] ?: false,
+            rankingEnabled = prefs[Keys.RANKING_ENABLED] ?: true,
+            rankingOtaEnabled = prefs[Keys.RANKING_OTA_ENABLED] ?: true,
+            rankingApiBaseUrl = prefs[Keys.RANKING_API_BASE_URL]
+                ?.trim()
+                ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                ?.trimEnd('/')
+                ?: AppConstants.DEFAULT_RANKING_API_URL,
+            rankingReaderId = prefs[Keys.RANKING_READER_ID].orEmpty(),
+            rankingReaderSecret = prefs[Keys.RANKING_READER_SECRET].orEmpty(),
+            rankingNickname = prefs[Keys.RANKING_NICKNAME].orEmpty()
         )
     }
 
@@ -245,6 +284,76 @@ class AppPreferences(private val context: Context) {
     }
     suspend fun setIgnoredAppVersionCode(versionCode: Int) = edit {
         it[Keys.IGNORED_APP_VERSION_CODE] = versionCode.coerceAtLeast(0)
+    }
+    suspend fun setAllowAdultContent(enabled: Boolean) = edit {
+        it[Keys.ALLOW_ADULT_CONTENT] = enabled
+        if (!enabled) {
+            it[Keys.DISCREET_ADULT_MODE] = false
+        }
+    }
+    suspend fun setDiscreetAdultMode(enabled: Boolean) = edit {
+        it[Keys.DISCREET_ADULT_MODE] = enabled
+    }
+    suspend fun setRankingEnabled(enabled: Boolean) = edit {
+        it[Keys.RANKING_ENABLED] = enabled
+    }
+    suspend fun setRankingNickname(nickname: String) = edit {
+        val clean = sanitizeNickname(nickname)
+        if (clean.length in 2..20) {
+            it[Keys.RANKING_NICKNAME] = clean
+        }
+    }
+
+    /**
+     * Persists optional remote OTA ranking configuration if valid.
+     */
+    suspend fun saveRankingOtaConfig(config: RankingOtaConfig?): Boolean {
+        val valid = config?.validatedOrNull() ?: return false
+        edit { prefs ->
+            prefs[Keys.RANKING_OTA_ENABLED] = valid.enabled
+            prefs[Keys.RANKING_API_BASE_URL] = valid.apiBaseUrl
+        }
+        return true
+    }
+
+    /**
+     * Ensures a persistent anonymous Zero-PII reader identity exists locally
+     * (UUIDv4 readerId, 32-byte SecureRandom 64-char hex secret, and default nickname "Leitor #XXXX").
+     */
+    suspend fun ensureRankingIdentity(): RankingIdentity {
+        val current = settingsFlow.first()
+        if (current.rankingReaderId.isNotBlank() &&
+            current.rankingReaderSecret.length == 64 &&
+            current.rankingNickname.isNotBlank()
+        ) {
+            return RankingIdentity(
+                readerId = current.rankingReaderId,
+                readerSecret = current.rankingReaderSecret,
+                nickname = current.rankingNickname
+            )
+        }
+        var resolvedId = ""
+        var resolvedSecret = ""
+        var resolvedNick = ""
+        edit { prefs ->
+            val id = prefs[Keys.RANKING_READER_ID]?.takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString()
+            val secret = prefs[Keys.RANKING_READER_SECRET]?.takeIf { it.length == 64 }
+                ?: generateSecureHexSecret()
+            val nick = prefs[Keys.RANKING_NICKNAME]?.takeIf { it.length in 2..20 }
+                ?: defaultNicknameForId(id)
+            prefs[Keys.RANKING_READER_ID] = id
+            prefs[Keys.RANKING_READER_SECRET] = secret
+            prefs[Keys.RANKING_NICKNAME] = nick
+            resolvedId = id
+            resolvedSecret = secret
+            resolvedNick = nick
+        }
+        return RankingIdentity(
+            readerId = resolvedId,
+            readerSecret = resolvedSecret,
+            nickname = resolvedNick
+        )
     }
 
     /**
@@ -335,6 +444,8 @@ class AppPreferences(private val context: Context) {
         prefs[Keys.ADBLOCK_BLACKLIST] = settings.adBlockBlacklist
         prefs[Keys.UPDATE_MANIFEST_URL] = AppConstants.DEFAULT_UPDATE_MANIFEST_URL
         prefs[Keys.AUTO_CHECK_UPDATES_ON_START] = settings.autoCheckUpdatesOnStart
+        prefs[Keys.ALLOW_ADULT_CONTENT] = settings.allowAdultContent
+        prefs[Keys.DISCREET_ADULT_MODE] = if (settings.allowAdultContent) settings.discreetAdultMode else false
     }
 
     private fun resolveDonationPix(
@@ -362,5 +473,30 @@ class AppPreferences(private val context: Context) {
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
+    }
+
+    companion object {
+        private val secureRandom = SecureRandom()
+
+        fun generateSecureHexSecret(): String {
+            val bytes = ByteArray(32)
+            secureRandom.nextBytes(bytes)
+            val chars = CharArray(64)
+            val hexDigits = "0123456789abcdef"
+            for (i in bytes.indices) {
+                val v = bytes[i].toInt() and 0xFF
+                chars[i * 2] = hexDigits[v ushr 4]
+                chars[i * 2 + 1] = hexDigits[v and 0x0F]
+            }
+            return String(chars)
+        }
+
+        fun defaultNicknameForId(readerId: String): String {
+            val suffix = readerId.replace("-", "").take(4).uppercase(Locale.ROOT).padEnd(4, '0')
+            return "Leitor #$suffix"
+        }
+
+        fun sanitizeNickname(raw: String): String =
+            raw.trim().replace(Regex("\\s+"), " ").take(20)
     }
 }

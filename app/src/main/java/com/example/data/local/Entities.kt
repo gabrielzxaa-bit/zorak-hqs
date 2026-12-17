@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -29,7 +30,8 @@ data class MangaEntity(
     val lastReadPage: Int = 0,
     val unreadCount: Int = 0,
     val totalChapters: Int = 0,
-    val downloadedCount: Int = 0
+    val downloadedCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val isAdult: Boolean = false
 )
 
 @Entity(
@@ -131,6 +133,13 @@ data class ReadingHistoryEntity(
     val readAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "ranking_read_events")
+data class RankingReadEventEntity(
+    @PrimaryKey val chapterHash: String,
+    val recordedAt: Long,
+    @ColumnInfo(defaultValue = "0") val synced: Boolean = false
+)
+
 data class ChapterUpdateItem(
     val chapterId: String,
     val mangaId: String,
@@ -146,7 +155,8 @@ data class ChapterUpdateItem(
     val isRead: Boolean,
     val lastPageRead: Int = 0,
     val isDownloaded: Boolean,
-    val scanlator: String
+    val scanlator: String,
+    val isAdult: Boolean = false
 )
 
 data class MangaNewChaptersCount(
@@ -167,5 +177,6 @@ data class MangaUpdateGroupItem(
     val mangaCoverUrl: String,
     val newChaptersCount: Int,
     val latestDiscoveredAt: Long,
-    val latestUploadedAt: Long
+    val latestUploadedAt: Long,
+    val isAdult: Boolean = false
 )

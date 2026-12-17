@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 RAW_BASE_URL = "https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/"
+DEFAULT_RANKING_API_URL = "https://zorak-ranking-api.gabrielzxaa.workers.dev"
 
 
 def update_manifest_dict(
@@ -46,7 +47,13 @@ def update_manifest_dict(
             "url": f"{RAW_BASE_URL}adblock-hosts.txt",
         }
 
-    # Existing 'donation' (and any other custom top-level keys) remain untouched in `updated`.
+    if "ranking" not in updated or not isinstance(updated["ranking"], dict):
+        updated["ranking"] = {
+            "enabled": True,
+            "apiBaseUrl": DEFAULT_RANKING_API_URL,
+        }
+
+    # Existing 'donation', 'ranking' (and any other custom top-level keys) remain untouched in `updated`.
     return updated
 
 

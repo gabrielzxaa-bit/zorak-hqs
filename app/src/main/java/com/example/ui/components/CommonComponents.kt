@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,9 +72,12 @@ fun MangaCoverImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     headers: Map<String, String> = emptyMap(),
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    isAdult: Boolean = false,
+    discreetMode: Boolean = false
 ) {
     val context = LocalContext.current
+    val shouldObscure = isAdult && discreetMode
     val modelData: Any? = when {
         coverUrl.isBlank() -> null
         coverUrl.startsWith("/") -> File(coverUrl)
@@ -97,13 +103,93 @@ fun MangaCoverImage(
             modifier = Modifier.size(32.dp)
         )
         if (modelData != null) {
-            AsyncImage(
-                model = modelData,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (shouldObscure && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AsyncImage(
+                    model = modelData,
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(16.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x5516100E)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VisibilityOff,
+                        contentDescription = "Capa ocultada no modo discreto",
+                        tint = Color(0xFFEFEBE9).copy(alpha = 0.78f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else if (shouldObscure) {
+                // Mandatory fallback for API < 31 (Android 10/11): opaque frosted dark overlay so no image leaks
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xF516100E)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VisibilityOff,
+                            contentDescription = "Capa ocultada no modo discreto",
+                            tint = Color(0xFFD48C46),
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = "18+",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFFEFEBE9)
+                        )
+                    }
+                }
+            } else {
+                AsyncImage(
+                    model = modelData,
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else if (shouldObscure) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xF016100E)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.VisibilityOff,
+                    contentDescription = "Capa ocultada no modo discreto",
+                    tint = Color(0xFFD48C46),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
+    }
+}
+
+@Composable
+fun AdultContentBadge(modifier: Modifier = Modifier) {
+    Surface(
+        color = Color(0xD93E1B18),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, Color(0xFFE57373).copy(alpha = 0.65f)),
+        modifier = modifier.testTag("adult_badge_18")
+    ) {
+        Text(
+            text = "18+",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = Color(0xFFFFCDD2),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+        )
     }
 }
 
@@ -118,6 +204,8 @@ fun MangaGridCard(
     readProgressLabel: String? = null,
     lastReadSubtitle: String? = null,
     headers: Map<String, String> = emptyMap(),
+    isAdult: Boolean = false,
+    discreetMode: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -141,6 +229,8 @@ fun MangaGridCard(
                     coverUrl = coverUrl,
                     contentDescription = title,
                     headers = headers,
+                    isAdult = isAdult,
+                    discreetMode = discreetMode,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -221,6 +311,15 @@ fun MangaGridCard(
                     }
                 }
 
+                // Bottom-left 18+ badge for adult titles
+                if (isAdult) {
+                    AdultContentBadge(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                    )
+                }
+
                 // Bottom-right Offline downloaded count badge
                 if (downloadedCount > 0) {
                     Surface(
@@ -296,6 +395,8 @@ fun MangaListRow(
     downloadedCount: Int = 0,
     readProgressLabel: String? = null,
     headers: Map<String, String> = emptyMap(),
+    isAdult: Boolean = false,
+    discreetMode: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -318,6 +419,8 @@ fun MangaListRow(
                 coverUrl = coverUrl,
                 contentDescription = title,
                 headers = headers,
+                isAdult = isAdult,
+                discreetMode = discreetMode,
                 modifier = Modifier
                     .width(58.dp)
                     .height(82.dp)
@@ -348,6 +451,9 @@ fun MangaListRow(
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                    }
+                    if (isAdult) {
+                        AdultContentBadge()
                     }
                     if (!readProgressLabel.isNullOrBlank()) {
                         Text(

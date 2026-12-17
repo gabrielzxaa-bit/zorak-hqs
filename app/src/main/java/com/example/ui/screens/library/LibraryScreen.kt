@@ -571,6 +571,8 @@ fun LibraryScreen(
                                 readProgressLabel = readLabel,
                                 lastReadSubtitle = manga.lastReadChapterTitle?.let { "Último: $it" },
                                 headers = viewModel.sourceHeaders(manga.sourceId),
+                                isAdult = manga.isAdult,
+                                discreetMode = state.settings.discreetAdultMode,
                                 onClick = { onOpenManga(manga.id) },
                                 modifier = Modifier.testTag("library_manga_card")
                             )
@@ -598,6 +600,8 @@ fun LibraryScreen(
                                 downloadedCount = manga.downloadedCount,
                                 readProgressLabel = readLabel,
                                 headers = viewModel.sourceHeaders(manga.sourceId),
+                                isAdult = manga.isAdult,
+                                discreetMode = state.settings.discreetAdultMode,
                                 onClick = { onOpenManga(manga.id) },
                                 modifier = Modifier.testTag("library_manga_row")
                             )

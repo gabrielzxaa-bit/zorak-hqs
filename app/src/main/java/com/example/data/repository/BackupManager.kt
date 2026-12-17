@@ -57,7 +57,8 @@ data class BackupManga(
     val lastReadAt: Long = 0L,
     val lastReadChapterId: String? = null,
     val lastReadChapterTitle: String? = null,
-    val lastReadPage: Int = 0
+    val lastReadPage: Int = 0,
+    val isAdult: Boolean = false
 )
 
 @Serializable
@@ -133,7 +134,9 @@ data class BackupPreferences(
     val adBlockWhitelist: List<String> = emptyList(),
     val adBlockBlacklist: List<String> = emptyList(),
     val updateManifestUrl: String = AppConstants.DEFAULT_UPDATE_MANIFEST_URL,
-    val autoCheckUpdatesOnStart: Boolean = true
+    val autoCheckUpdatesOnStart: Boolean = true,
+    val allowAdultContent: Boolean = false,
+    val discreetAdultMode: Boolean = false
 )
 
 data class BackupExportSummary(
@@ -199,7 +202,8 @@ class BackupManager(
                         lastReadAt = m.lastReadAt,
                         lastReadChapterId = m.lastReadChapterId,
                         lastReadChapterTitle = m.lastReadChapterTitle,
-                        lastReadPage = m.lastReadPage
+                        lastReadPage = m.lastReadPage,
+                        isAdult = m.isAdult
                     )
                 },
                 chapters = chapters.map { c ->
@@ -275,7 +279,9 @@ class BackupManager(
                     adBlockWhitelist = settings.adBlockWhitelist.sorted(),
                     adBlockBlacklist = settings.adBlockBlacklist.sorted(),
                     updateManifestUrl = AppConstants.DEFAULT_UPDATE_MANIFEST_URL,
-                    autoCheckUpdatesOnStart = settings.autoCheckUpdatesOnStart
+                    autoCheckUpdatesOnStart = settings.autoCheckUpdatesOnStart,
+                    allowAdultContent = settings.allowAdultContent,
+                    discreetAdultMode = settings.discreetAdultMode
                 )
             )
 
@@ -348,7 +354,9 @@ class BackupManager(
                         lastReadAt = maxOf(bm.lastReadAt, existing?.lastReadAt ?: 0L),
                         lastReadChapterId = bm.lastReadChapterId ?: existing?.lastReadChapterId,
                         lastReadChapterTitle = bm.lastReadChapterTitle ?: existing?.lastReadChapterTitle,
-                        lastReadPage = bm.lastReadPage
+                        lastReadPage = bm.lastReadPage,
+                        isAdult = bm.isAdult || (existing?.isAdult == true) ||
+                            com.example.util.AdultContentFilter.isAdultGenresString(bm.genres)
                     )
                 )
             }
@@ -455,7 +463,9 @@ class BackupManager(
                         adBlockWhitelist = bp.adBlockWhitelist.toSet(),
                         adBlockBlacklist = bp.adBlockBlacklist.toSet(),
                         updateManifestUrl = AppConstants.DEFAULT_UPDATE_MANIFEST_URL,
-                        autoCheckUpdatesOnStart = bp.autoCheckUpdatesOnStart
+                        autoCheckUpdatesOnStart = bp.autoCheckUpdatesOnStart,
+                        allowAdultContent = bp.allowAdultContent,
+                        discreetAdultMode = bp.discreetAdultMode
                     )
                 )
             }

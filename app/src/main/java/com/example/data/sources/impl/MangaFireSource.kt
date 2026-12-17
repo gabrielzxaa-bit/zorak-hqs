@@ -8,6 +8,7 @@ import com.example.data.sources.SourceManga
 import com.example.data.sources.SourceMangaDetails
 import com.example.data.sources.SourcePage
 import com.example.data.sources.SourcePageResult
+import com.example.util.AdultContentFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -127,6 +128,7 @@ class MangaFireSource(
             addAll(extractEntityNames(data["demographics"] as? JsonArray))
             addAll(extractEntityNames(data["themes"] as? JsonArray))
         }.distinct()
+        val isAdult = detectAdultFromObject(data, genres)
 
         SourceMangaDetails(
             sourceId = id,
@@ -137,7 +139,8 @@ class MangaFireSource(
             artist = artist,
             description = description,
             status = status,
-            genres = genres
+            genres = genres,
+            isAdult = isAdult
         )
     }
 
@@ -254,13 +257,21 @@ class MangaFireSource(
             val slug = (obj["slug"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             val cover = extractPosterUrl(obj["poster"] as? JsonObject)
             val status = translateStatus((obj["status"] as? JsonPrimitive)?.contentOrNull)
+            val itemGenres = buildList {
+                addAll(extractEntityNames(obj["genres"] as? JsonArray))
+                addAll(extractEntityNames(obj["demographics"] as? JsonArray))
+                addAll(extractEntityNames(obj["themes"] as? JsonArray))
+                addAll(extractEntityNames(obj["tags"] as? JsonArray))
+            }
+            val isAdult = detectAdultFromObject(obj, itemGenres)
 
             SourceManga(
                 sourceId = id,
                 url = buildTitleUrl(hid, slug),
                 title = title,
                 coverUrl = cover,
-                subtitle = status
+                subtitle = status,
+                isAdult = isAdult
             )
         }.distinctBy { it.url }
 
@@ -333,6 +344,20 @@ class MangaFireSource(
             ?: (poster["medium"] as? JsonPrimitive)?.contentOrNull?.trim()
                 ?.takeIf { it.isNotBlank() }
             ?: (poster["small"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    }
+
+    private fun detectAdultFromObject(obj: JsonObject, genres: List<String>): Boolean {
+        val explicitFlag = (obj["isAdult"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (obj["adult"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (obj["nsfw"] as? JsonPrimitive)?.booleanOrNull == true
+        val rating = (obj["contentRating"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["ageRating"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["rating"] as? JsonPrimitive)?.contentOrNull
+        return AdultContentFilter.isAdultMetadata(
+            tags = genres,
+            contentRating = rating,
+            explicitAdultFlag = explicitFlag
+        )
     }
 
     private fun extractEntityNames(array: JsonArray?): List<String> {

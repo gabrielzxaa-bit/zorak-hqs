@@ -12,7 +12,8 @@ data class SourceManga(
     val url: String,
     val title: String,
     val coverUrl: String,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val isAdult: Boolean = false
 ) {
     val compositeId: String get() = "$sourceId::$url"
 }
@@ -26,7 +27,8 @@ data class SourceMangaDetails(
     val artist: String = "",
     val description: String = "",
     val status: String = "Desconhecido",
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val isAdult: Boolean = false
 )
 
 data class SourceChapter(

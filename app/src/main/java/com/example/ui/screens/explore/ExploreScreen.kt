@@ -100,7 +100,9 @@ data class ExploreUiState(
     val errorMessage: String? = null,
     val webViewBypassUrl: String? = null,
     val globalSections: List<GlobalSearchSection> = emptyList(),
-    val isGlobalSearching: Boolean = false
+    val isGlobalSearching: Boolean = false,
+    val allowAdultContent: Boolean = false,
+    val discreetAdultMode: Boolean = false
 )
 
 class ExploreViewModel(private val container: AppContainer) : ViewModel() {
@@ -146,6 +148,28 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.exploreSourceRequests.collect { requestedSourceId ->
                 selectSource(requestedSourceId, forceCatalogMode = true)
+            }
+        }
+        viewModelScope.launch {
+            var lastAllowAdult: Boolean? = null
+            container.preferences.settingsFlow.collectLatest { settings ->
+                val allowChanged = lastAllowAdult != null && lastAllowAdult != settings.allowAdultContent
+                lastAllowAdult = settings.allowAdultContent
+                _uiState.update { cur ->
+                    cur.copy(
+                        allowAdultContent = settings.allowAdultContent,
+                        discreetAdultMode = settings.discreetAdultMode,
+                        catalogItems = if (settings.allowAdultContent) cur.catalogItems else cur.catalogItems.filter { !it.isAdult },
+                        globalSections = if (settings.allowAdultContent) {
+                            cur.globalSections
+                        } else {
+                            cur.globalSections.map { sec -> sec.copy(items = sec.items.filter { !it.isAdult }) }
+                        }
+                    )
+                }
+                if (allowChanged && _uiState.value.selectedSourceId != null) {
+                    loadCatalog(reset = true)
+                }
             }
         }
     }
@@ -549,6 +573,8 @@ fun ExploreScreen(
                                         state.activeSources.firstOrNull { it.config.id == item.sourceId }?.config?.name.orEmpty()
                                     },
                                     headers = selectedSourceHeaders,
+                                    isAdult = item.isAdult,
+                                    discreetMode = state.discreetAdultMode,
                                     onClick = { viewModel.openManga(item, onOpenManga) },
                                     modifier = Modifier.testTag("explore_manga_card")
                                 )
@@ -678,6 +704,8 @@ fun ExploreScreen(
                                                     coverUrl = item.coverUrl,
                                                     sourceLabel = section.sourceName,
                                                     headers = section.sourceHeaders,
+                                                    isAdult = item.isAdult,
+                                                    discreetMode = state.discreetAdultMode,
                                                     onClick = { viewModel.openManga(item, onOpenManga) },
                                                     modifier = Modifier.width(126.dp)
                                                 )

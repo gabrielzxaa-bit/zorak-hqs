@@ -161,6 +161,7 @@ class AppUpdateManager(
             val rawJson = executeLightweightGet(manifestUrl)
             val manifest = UpdateManifestParser.parse(rawJson)
             syncDonationConfig(manifest.donation)
+            syncRankingOtaConfig(manifest.ranking)
             val availability = UpdateManifestParser.evaluate(
                 manifest = manifest,
                 currentAppVersionCode = currentVersionCodeProvider(),
@@ -194,6 +195,13 @@ class AppUpdateManager(
      */
     suspend fun syncDonationConfig(donation: DonationConfig?): Boolean = withContext(Dispatchers.IO) {
         preferences.saveDonationConfig(donation)
+    }
+
+    /**
+     * Validates and persists optional remote ranking OTA config from the manifest.
+     */
+    suspend fun syncRankingOtaConfig(ranking: RankingOtaConfig?): Boolean = withContext(Dispatchers.IO) {
+        preferences.saveRankingOtaConfig(ranking)
     }
 
     /**

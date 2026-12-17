@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -126,6 +127,7 @@ import com.example.data.local.ReaderMode
 import com.example.data.local.ReadingDirection
 import com.example.data.local.UserSettings
 import com.example.data.network.HttpStatusException
+import com.example.data.ranking.RankingSyncManager
 import com.example.data.sources.SourcePage
 import com.example.ui.components.SourceErrorCard
 import com.example.ui.theme.ReaderBackgroundDark
@@ -197,6 +199,12 @@ class ReaderViewModel(
     private var loadChapterJob: Job? = null
     private var preloadJob: Job? = null
     private var progressJob: Job? = null
+    private var organicReadTimerJob: Job? = null
+
+    private var chapterSessionStartElapsedMs: Long = 0L
+    private var chapterMaxOriginalPageIndex: Int = -1
+    private var chapterOrganicRecorded: Boolean = false
+    private var activeOrganicChapterId: String? = null
 
     init {
         viewModelScope.launch {
@@ -233,6 +241,11 @@ class ReaderViewModel(
     fun loadChapter(chapterId: String, startPage: Int = 0, startAtEnd: Boolean = false) {
         loadChapterJob?.cancel()
         preloadJob?.cancel()
+        organicReadTimerJob?.cancel()
+        chapterSessionStartElapsedMs = 0L
+        chapterMaxOriginalPageIndex = -1
+        chapterOrganicRecorded = false
+        activeOrganicChapterId = null
         loadChapterJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -268,6 +281,11 @@ class ReaderViewModel(
                         .takeIf { it >= 0 }
                         ?: targetOrig.coerceIn(0, display.lastIndex)
                 }
+
+                chapterSessionStartElapsedMs = SystemClock.elapsedRealtime()
+                chapterMaxOriginalPageIndex = -1
+                chapterOrganicRecorded = false
+                activeOrganicChapterId = chapterId
 
                 _uiState.update {
                     it.copy(
@@ -354,6 +372,7 @@ class ReaderViewModel(
 
         _uiState.update { it.copy(currentPageIndex = clampedIdx) }
         schedulePreload(clampedIdx)
+        evaluateOrganicChapterRead(chap = chap, furthestOriginal = furthestOriginal, totalPages = total)
 
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
@@ -492,11 +511,69 @@ class ReaderViewModel(
     fun setBrightness(brightness: Float) = viewModelScope.launch { container.preferences.setReaderBrightness(brightness) }
     fun setTapZonesEnabled(enabled: Boolean) = viewModelScope.launch { container.preferences.setTapZonesEnabled(enabled) }
 
+    private fun evaluateOrganicChapterRead(
+        chap: ChapterEntity,
+        furthestOriginal: Int,
+        totalPages: Int
+    ) {
+        if (chapterOrganicRecorded || activeOrganicChapterId != chap.id) return
+        if (totalPages <= 0 || chapterSessionStartElapsedMs <= 0L) return
+
+        chapterMaxOriginalPageIndex = maxOf(chapterMaxOriginalPageIndex, furthestOriginal)
+        val manga = _uiState.value.manga ?: return
+        val elapsedMs = (SystemClock.elapsedRealtime() - chapterSessionStartElapsedMs).coerceAtLeast(0L)
+
+        if (RankingSyncManager.isOrganicReadQualified(chapterMaxOriginalPageIndex, totalPages, elapsedMs)) {
+            chapterOrganicRecorded = true
+            organicReadTimerJob?.cancel()
+            viewModelScope.launch {
+                container.rankingSyncManager.recordOrganicChapterRead(
+                    sourceId = chap.sourceId,
+                    mangaUrl = manga.url,
+                    chapterUrl = chap.url,
+                    furthestOriginalPageIndex = chapterMaxOriginalPageIndex,
+                    totalPages = totalPages,
+                    elapsedReadingMs = elapsedMs,
+                    triggerSync = true
+                )
+            }
+        } else if (RankingSyncManager.isOrganicReadQualified(
+                furthestOriginalPageIndex = chapterMaxOriginalPageIndex,
+                totalPages = totalPages,
+                elapsedReadingMs = RankingSyncManager.MIN_ORGANIC_READ_MS
+            )
+        ) {
+            // Reader already reached >= 70% (or last page for <= 3 pages), wait for remaining dwell time
+            val remainingMs = (RankingSyncManager.MIN_ORGANIC_READ_MS - elapsedMs).coerceAtLeast(100L)
+            if (organicReadTimerJob?.isActive != true) {
+                val expectedChapterId = chap.id
+                organicReadTimerJob = viewModelScope.launch {
+                    delay(remainingMs)
+                    if (chapterOrganicRecorded || activeOrganicChapterId != expectedChapterId) return@launch
+                    val finalElapsed = (SystemClock.elapsedRealtime() - chapterSessionStartElapsedMs).coerceAtLeast(0L)
+                    if (RankingSyncManager.isOrganicReadQualified(chapterMaxOriginalPageIndex, totalPages, finalElapsed)) {
+                        chapterOrganicRecorded = true
+                        container.rankingSyncManager.recordOrganicChapterRead(
+                            sourceId = chap.sourceId,
+                            mangaUrl = manga.url,
+                            chapterUrl = chap.url,
+                            furthestOriginalPageIndex = chapterMaxOriginalPageIndex,
+                            totalPages = totalPages,
+                            elapsedReadingMs = finalElapsed,
+                            triggerSync = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         loadChapterJob?.cancel()
         preloadJob?.cancel()
         progressJob?.cancel()
+        organicReadTimerJob?.cancel()
         pageProcessor.clearMemoryCache()
     }
 

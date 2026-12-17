@@ -71,6 +71,7 @@ import com.example.AppContainer
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.MangaUpdateGroupItem
 import com.example.data.local.ReadingHistoryEntity
+import com.example.ui.components.AdultContentBadge
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaCoverImage
 import kotlinx.coroutines.CancellationException
@@ -91,7 +92,9 @@ data class UpdatesHistoryUiState(
     val history: List<ReadingHistoryEntity> = emptyList(),
     val latestRead: ReadingHistoryEntity? = null,
     val bookmarks: List<BookmarkEntity> = emptyList(),
-    val isCheckingUpdates: Boolean = false
+    val isCheckingUpdates: Boolean = false,
+    val discreetAdultMode: Boolean = false,
+    val adultMangaIds: Set<String> = emptySet()
 )
 
 class UpdatesHistoryViewModel(private val container: AppContainer) : ViewModel() {
@@ -105,14 +108,20 @@ class UpdatesHistoryViewModel(private val container: AppContainer) : ViewModel()
         container.repository.historyFlow,
         container.repository.latestReadFlow,
         container.repository.bookmarksFlow,
-        isChecking
-    ) { updates, history, latest, bookmarks, checking ->
+        combine(
+            isChecking,
+            container.preferences.settingsFlow,
+            container.repository.adultMangaIdsFlow
+        ) { checking, settings, adultIds -> Triple(checking, settings.discreetAdultMode, adultIds) }
+    ) { updates, history, latest, bookmarks, (checking, discreet, adultIds) ->
         UpdatesHistoryUiState(
             updates = updates,
             history = history,
             latestRead = latest,
             bookmarks = bookmarks,
-            isCheckingUpdates = checking
+            isCheckingUpdates = checking,
+            discreetAdultMode = discreet,
+            adultMangaIds = adultIds
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UpdatesHistoryUiState())
 
@@ -312,6 +321,8 @@ fun UpdatesHistoryScreen(
                                                 coverUrl = item.mangaCoverUrl,
                                                 contentDescription = item.mangaTitle,
                                                 headers = viewModel.sourceHeaders(item.sourceId),
+                                                isAdult = item.isAdult,
+                                                discreetMode = state.discreetAdultMode,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             Box(
@@ -353,6 +364,13 @@ fun UpdatesHistoryScreen(
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                     color = MaterialTheme.colorScheme.onTertiary,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            if (item.isAdult) {
+                                                AdultContentBadge(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(6.dp)
                                                 )
                                             }
                                         }
@@ -430,6 +448,8 @@ fun UpdatesHistoryScreen(
                                         coverUrl = latest.mangaCoverUrl,
                                         contentDescription = latest.mangaTitle,
                                         headers = viewModel.sourceHeaders(latest.sourceId),
+                                        isAdult = latest.mangaId in state.adultMangaIds,
+                                        discreetMode = state.discreetAdultMode,
                                         modifier = Modifier
                                             .width(64.dp)
                                             .height(92.dp)
@@ -514,6 +534,8 @@ fun UpdatesHistoryScreen(
                                     MangaCoverImage(
                                         coverUrl = bm.mangaCoverUrl,
                                         contentDescription = bm.mangaTitle,
+                                        isAdult = bm.mangaId in state.adultMangaIds,
+                                        discreetMode = state.discreetAdultMode,
                                         modifier = Modifier
                                             .width(44.dp)
                                             .height(62.dp)
@@ -606,6 +628,8 @@ fun UpdatesHistoryScreen(
                                         coverUrl = item.mangaCoverUrl,
                                         contentDescription = item.mangaTitle,
                                         headers = viewModel.sourceHeaders(item.sourceId),
+                                        isAdult = item.mangaId in state.adultMangaIds,
+                                        discreetMode = state.discreetAdultMode,
                                         modifier = Modifier
                                             .width(46.dp)
                                             .height(66.dp)

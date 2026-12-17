@@ -19,7 +19,12 @@
   - **DNS-over-HTTPS (DoH)** nativo com **AdGuard DNS** padrão (além de AdGuard Family, Cloudflare Security, DoH customizado e DNS do sistema).
   - Filtro local de hosts (`AdBlockEngine`) interceptando anúncios e trackers com HTTP `204` no `OkHttpClient` e na `WebView` interna, bloqueando pop-ups e redirecionamentos externos.
 - **Auto-Atualização Unificada (OTA + APK):**
-  - Consulta o manifesto oficial em [`update-manifest.json`](https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/update-manifest.json) para atualizar conectores de fontes (`sources.json`), lista de bloqueio (`adblock-hosts.txt`) e novas versões do APK com verificação obrigatória de integridade **SHA-256**.
+  - Consulta o manifesto oficial em [`update-manifest.json`](https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/update-manifest.json) para atualizar conectores de fontes (`sources.json`), lista de bloqueio (`adblock-hosts.txt`), configuração do Ranking e novas versões do APK com verificação obrigatória de integridade **SHA-256**.
+- **Controle de Conteúdo Adulto (+18) e Modo Discreto:**
+  - Bloqueio `+18` ativo por padrão em catálogos, busca global, biblioteca, histórico, atualizações e `LibraryUpdateWorker` (sem apagar dados locais ao alternar).
+  - Confirmação explícita de idade (**Age-Gate**) ao ativar e **Modo Discreto** opcional com desfoque/cobertura fosca em capas `+18` (compatível com Android 10+) e notificações mascaradas.
+- **Ranking de Leitores (Diário, Semanal e Global):**
+  - Ranking anônimo integrado à API Cloudflare Workers + D1, com validação anti-cheat de leitura orgânica (≥ 70% das páginas e ≥ 15s reais no leitor), pódio Top 3, Top 50, total de usuários ativos e edição rápida de apelido.
 
 ---
 
@@ -43,6 +48,7 @@ O **Zorak HQs** segue o princípio de **Privacidade por Padrão (Zero-PII)**:
 - **Sem contas ou login proprietário.**
 - **Zero coleta de dados pessoais:** nenhum SDK de analytics, telemetria, crash reporting com PII ou rastreamento publicitário.
 - **Custódia exclusiva do usuário:** favoritos, progresso, histórico, marcadores e preferências ficam armazenados apenas no dispositivo, com suporte ao **Android Auto Backup** nativo (excluindo `downloads/` e `cache/`) e exportação/importação manual em `.zorak.json`.
+- **Ranking Anônimo e Opcional (Opt-out):** quando o **Ranking de Leitores** está ativo, o aplicativo envia apenas um ID aleatório anônimo (UUIDv4), o apelido escolhido pelo usuário e hashes irreversíveis (**SHA-256**) de capítulos lidos organicamente — nunca títulos de obras, URLs em texto claro, capas, e-mail, `ANDROID_ID` ou qualquer dado pessoal. Pode ser desativado a qualquer momento em *Configurações → Ranking de Leitores*.
 
 ---
 

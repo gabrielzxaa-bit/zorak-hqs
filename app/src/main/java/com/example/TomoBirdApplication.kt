@@ -11,6 +11,8 @@ import com.example.data.local.TomoBirdDatabase
 import com.example.data.network.AdBlockEngine
 import com.example.data.network.DnsProvider
 import com.example.data.network.NetworkClient
+import com.example.data.ranking.RankingApiClient
+import com.example.data.ranking.RankingSyncManager
 import com.example.data.repository.MangaRepository
 import com.example.data.repository.StorageManager
 import com.example.data.sources.SourceRegistry
@@ -38,6 +40,10 @@ class AppContainer(context: Context) {
 
     @Volatile
     var currentPreferredLanguage: String = "pt-br"
+        private set
+
+    @Volatile
+    var currentAllowAdultContent: Boolean = false
         private set
 
     private val _selectedExploreSourceId = MutableStateFlow<String?>(null)
@@ -81,7 +87,14 @@ class AppContainer(context: Context) {
         context = context,
         sourceConfigDao = database.sourceConfigDao(),
         networkClient = networkClient,
-        preferredLanguageProvider = { currentPreferredLanguage }
+        preferredLanguageProvider = { currentPreferredLanguage },
+        allowAdultContentProvider = { currentAllowAdultContent }
+    )
+    val rankingApiClient: RankingApiClient = RankingApiClient(networkClient)
+    val rankingSyncManager: RankingSyncManager = RankingSyncManager(
+        preferences = preferences,
+        rankingReadEventDao = database.rankingReadEventDao(),
+        apiClient = rankingApiClient
     )
     val repository: MangaRepository = MangaRepository(
         context = context,
@@ -114,6 +127,10 @@ class AppContainer(context: Context) {
             sourceRegistry.initialize()
         }
         appScope.launch {
+            runCatching { preferences.ensureRankingIdentity() }
+                .onFailure { if (it is CancellationException) throw it }
+        }
+        appScope.launch {
             blockedCountPersistTrigger.collectLatest { count ->
                 if (count > 0L) {
                     delay(750L)
@@ -129,6 +146,7 @@ class AppContainer(context: Context) {
             var lastDownloadWifiOnly: Boolean? = null
             preferences.settingsFlow.collectLatest { settings ->
                 currentPreferredLanguage = settings.preferredLanguage
+                currentAllowAdultContent = settings.allowAdultContent
                 networkClient.userAgent = settings.globalUserAgent
 
                 // Live AdBlock & DNS synchronization

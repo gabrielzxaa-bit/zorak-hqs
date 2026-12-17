@@ -29,14 +29,24 @@ class LibraryUpdateWorker(
             val settings = container.preferences.settingsFlow.first()
             container.sourceRegistry.initialize()
 
-            val summary = container.repository.checkAllLibraryUpdates()
+            val summary = container.repository.checkAllLibraryUpdates(
+                allowAdultContent = settings.allowAdultContent
+            )
             if (settings.notificationsEnabled && summary.newChaptersCount > 0) {
+                val maskTitles = settings.allowAdultContent &&
+                    settings.discreetAdultMode &&
+                    summary.containsAdultUpdates
                 NotificationHelper.showNewChaptersNotification(
                     context = applicationContext,
                     newCount = summary.newChaptersCount,
                     sampleTitles = summary.updatedMangaTitles,
-                    updatedMangaCounts = summary.updatedMangaCounts
+                    updatedMangaCounts = summary.updatedMangaCounts,
+                    maskTitles = maskTitles
                 )
+            }
+            if (settings.rankingEnabled && settings.rankingOtaEnabled) {
+                runCatching { container.rankingSyncManager.syncPendingEvents() }
+                    .onFailure { if (it is CancellationException) throw it }
             }
             Result.success()
         } catch (ce: CancellationException) {
