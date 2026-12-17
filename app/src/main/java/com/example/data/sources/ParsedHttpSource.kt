@@ -90,7 +90,11 @@ abstract class ParsedHttpSource(
         return SourcePageResult(items = items, hasNextPage = hasNext)
     }
 
-    protected fun extractImageUrl(element: Element?, preferredAttr: String? = null): String {
+    protected fun extractImageUrl(
+        element: Element?,
+        preferredAttr: String? = null,
+        preferHighestSrcset: Boolean = false
+    ): String {
         if (element == null) return ""
         val candidates = buildList {
             if (!preferredAttr.isNullOrBlank()) add(preferredAttr)
@@ -111,10 +115,15 @@ abstract class ParsedHttpSource(
             if (raw.isNotBlank() &&
                 !lower.startsWith("data:image") &&
                 !lower.startsWith("javascript:") &&
-                lower != "about:blank"
+                lower != "about:blank" &&
+                !isLazyPlaceholderUrl(lower)
             ) {
                 val cleaned = if (attr.endsWith("srcset", ignoreCase = true)) {
-                    raw.split(",").firstOrNull()?.trim()?.substringBefore(" ").orEmpty()
+                    if (preferHighestSrcset) {
+                        pickHighestResFromSrcset(raw)
+                    } else {
+                        raw.split(",").firstOrNull()?.trim()?.substringBefore(" ").orEmpty()
+                    }
                 } else {
                     raw
                 }
@@ -124,6 +133,40 @@ abstract class ParsedHttpSource(
             }
         }
         return ""
+    }
+
+    private fun isLazyPlaceholderUrl(lowerUrl: String): Boolean {
+        return lowerUrl.contains("placeholder") ||
+            lowerUrl.contains("loading.gif") ||
+            lowerUrl.contains("loader.gif") ||
+            lowerUrl.contains("blank.gif") ||
+            lowerUrl.contains("spacer.gif") ||
+            lowerUrl.contains("spinner.gif")
+    }
+
+    private fun pickHighestResFromSrcset(srcset: String): String {
+        val entries = srcset.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (entries.isEmpty()) return ""
+        var bestUrl = ""
+        var bestScore = -1f
+        for (entry in entries) {
+            val parts = entry.split(Regex("\\s+"))
+            val url = parts.firstOrNull().orEmpty()
+            if (url.isBlank()) continue
+            val descriptor = parts.getOrNull(1).orEmpty().lowercase(Locale.ROOT)
+            val score = when {
+                descriptor.endsWith("w") -> descriptor.dropLast(1).toFloatOrNull() ?: 0f
+                descriptor.endsWith("x") -> (descriptor.dropLast(1).toFloatOrNull() ?: 1f) * 10_000f
+                else -> 0f
+            }
+            if (score >= bestScore) {
+                bestScore = score
+                bestUrl = url
+            }
+        }
+        return bestUrl
     }
 
     protected fun resolveUrl(raw: String): String {

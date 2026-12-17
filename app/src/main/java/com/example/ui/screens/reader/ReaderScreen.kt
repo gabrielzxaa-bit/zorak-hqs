@@ -93,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -117,7 +118,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.example.AppContainer
 import com.example.data.local.ChapterEntity
 import com.example.data.local.MangaEntity
@@ -160,6 +164,8 @@ data class ReaderUiState(
     val allChapters: List<ChapterEntity> = emptyList(),
     val pages: List<SourcePage> = emptyList(),
     val displayPages: List<DisplayReaderPage> = emptyList(),
+    val webtoonSliceMetadata: Map<String, PageSliceMetadata> = emptyMap(),
+    val webtoonDisplayItems: List<ReaderDisplayItem> = emptyList(),
     val widePageUrls: Set<String> = emptySet(),
     val currentPageIndex: Int = 0,
     val scrollSyncRevision: Long = 0L,
@@ -189,6 +195,9 @@ class ReaderViewModel(
 ) : ViewModel() {
 
     val pageProcessor = PageImageProcessor(container.networkClient)
+    val webtoonSlicer = WebtoonImageSlicer(container.appContext, container.networkClient)
+
+    private val probingWebtoonUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
@@ -242,6 +251,7 @@ class ReaderViewModel(
         loadChapterJob?.cancel()
         preloadJob?.cancel()
         organicReadTimerJob?.cancel()
+        probingWebtoonUrls.clear()
         chapterSessionStartElapsedMs = 0L
         chapterMaxOriginalPageIndex = -1
         chapterOrganicRecorded = false
@@ -254,6 +264,8 @@ class ReaderViewModel(
                     webViewBypassUrl = null,
                     pages = emptyList(),
                     displayPages = emptyList(),
+                    webtoonSliceMetadata = emptyMap(),
+                    webtoonDisplayItems = emptyList(),
                     widePageUrls = emptySet()
                 )
             }
@@ -287,11 +299,17 @@ class ReaderViewModel(
                 chapterOrganicRecorded = false
                 activeOrganicChapterId = chapterId
 
+                val webtoonItems = WebtoonImageSlicer.buildWebtoonDisplayItems(
+                    displayPages = display,
+                    sliceMetadataByUrl = emptyMap()
+                )
                 _uiState.update {
                     it.copy(
                         pages = fetchedPages,
                         widePageUrls = detectedLocalWide,
                         displayPages = display,
+                        webtoonSliceMetadata = emptyMap(),
+                        webtoonDisplayItems = webtoonItems,
                         currentPageIndex = resolvedIdx,
                         scrollSyncRevision = it.scrollSyncRevision + 1L,
                         isLoading = false
@@ -348,12 +366,46 @@ class ReaderViewModel(
         val indexShifted = newIndex != state.currentPageIndex
         val needSync = forceScrollSync || indexShifted || state.settings.readerMode == ReaderMode.DOUBLE_PAGE_LANDSCAPE
 
+        val newWebtoonItems = WebtoonImageSlicer.buildWebtoonDisplayItems(
+            displayPages = newDisplay,
+            sliceMetadataByUrl = state.webtoonSliceMetadata
+        )
         _uiState.update {
             it.copy(
                 displayPages = newDisplay,
+                webtoonDisplayItems = newWebtoonItems,
                 currentPageIndex = newIndex,
                 scrollSyncRevision = if (needSync) it.scrollSyncRevision + 1L else it.scrollSyncRevision
             )
+        }
+    }
+
+    fun prepareWebtoonPageMetadata(sourcePage: SourcePage) {
+        val url = sourcePage.imageUrl
+        if (url.isBlank()) return
+        if (_uiState.value.webtoonSliceMetadata.containsKey(url)) return
+        if (!probingWebtoonUrls.add(url)) return
+
+        val expectedChapterId = _uiState.value.currentChapter?.id
+        viewModelScope.launch {
+            try {
+                val meta = webtoonSlicer.preparePageMetadata(sourcePage) ?: return@launch
+                _uiState.update { state ->
+                    if (state.currentChapter?.id != expectedChapterId) return@update state
+                    if (state.webtoonSliceMetadata.containsKey(url)) return@update state
+                    val updatedMeta = state.webtoonSliceMetadata + (url to meta)
+                    val updatedItems = WebtoonImageSlicer.buildWebtoonDisplayItems(
+                        displayPages = state.displayPages,
+                        sliceMetadataByUrl = updatedMeta
+                    )
+                    state.copy(
+                        webtoonSliceMetadata = updatedMeta,
+                        webtoonDisplayItems = updatedItems
+                    )
+                }
+            } finally {
+                probingWebtoonUrls.remove(url)
+            }
         }
     }
 
@@ -397,16 +449,23 @@ class ReaderViewModel(
         preloadJob = viewModelScope.launch {
             val snapshotPages = state.displayPages
             val settings = state.settings
+            val useWebtoonSlicerPreload = settings.readerMode == ReaderMode.WEBTOON_VERTICAL &&
+                !settings.autoCropBorders &&
+                !settings.autoSplitDoublePages
             for (offset in 1..preloadCount) {
                 val target = snapshotPages.getOrNull(currentDisplayIndex + offset) ?: break
-                val res = pageProcessor.loadProcessedPage(
-                    page = target,
-                    autoCrop = settings.autoCropBorders,
-                    autoSplit = settings.autoSplitDoublePages,
-                    direction = settings.readingDirection
-                )
-                if (res != null && res.isWideSpread) {
-                    onWidePageDetected(target.sourcePage.imageUrl)
+                if (useWebtoonSlicerPreload) {
+                    prepareWebtoonPageMetadata(target.sourcePage)
+                } else if (settings.autoCropBorders || settings.autoSplitDoublePages) {
+                    val res = pageProcessor.loadProcessedPage(
+                        page = target,
+                        autoCrop = settings.autoCropBorders,
+                        autoSplit = settings.autoSplitDoublePages,
+                        direction = settings.readingDirection
+                    )
+                    if (res != null && res.isWideSpread) {
+                        onWidePageDetected(target.sourcePage.imageUrl)
+                    }
                 }
             }
         }
@@ -574,7 +633,9 @@ class ReaderViewModel(
         preloadJob?.cancel()
         progressJob?.cancel()
         organicReadTimerJob?.cancel()
+        probingWebtoonUrls.clear()
         pageProcessor.clearMemoryCache()
+        webtoonSlicer.clearMemoryCache()
     }
 
     companion object {
@@ -718,8 +779,9 @@ fun ReaderScreen(
                 currentZoom = 1f
                 val targetIdx = state.currentPageIndex.coerceIn(0, state.displayPages.lastIndex)
                 if (state.settings.readerMode == ReaderMode.WEBTOON_VERTICAL) {
-                    val listIdx = ReaderLayoutEngine.webtoonListIndexForDisplayPage(
-                        displayIndex = targetIdx,
+                    val listIdx = WebtoonImageSlicer.listIndexForDisplayPage(
+                        items = state.webtoonDisplayItems,
+                        displayPageIndex = targetIdx,
                         hasPrevChapter = state.hasPrevChapter
                     )
                     webtoonListState.scrollToItem(listIdx)
@@ -748,6 +810,7 @@ fun ReaderScreen(
 
     // Observe user paging in Paged / Double-Page mode
     val latestDisplayPages by rememberUpdatedState(state.displayPages)
+    val latestWebtoonItems by rememberUpdatedState(state.webtoonDisplayItems)
     val latestSpreads by rememberUpdatedState(doublePageSpreads)
     val latestReaderMode by rememberUpdatedState(state.settings.readerMode)
     val latestHasPrevChapter by rememberUpdatedState(state.hasPrevChapter)
@@ -788,14 +851,14 @@ fun ReaderScreen(
         }
             .distinctUntilChanged()
             .collect { (firstVisible, lastVisible) ->
-                if (isSyncingScroll || latestDisplayPages.isEmpty()) return@collect
-                val mappedDisplayIdx = ReaderLayoutEngine.webtoonDisplayPageForListState(
-                    firstVisibleItemIndex = firstVisible,
-                    lastVisibleItemIndex = lastVisible,
-                    totalDisplayPages = latestDisplayPages.size,
+                if (isSyncingScroll || latestDisplayPages.isEmpty() || latestWebtoonItems.isEmpty()) return@collect
+                val (currentDisplayIdx, furthestDisplayIdx) = WebtoonImageSlicer.resolveVisibleDisplayPageIndices(
+                    items = latestWebtoonItems,
+                    firstVisibleListIndex = firstVisible,
+                    lastVisibleListIndex = lastVisible,
                     hasPrevChapter = latestHasPrevChapter
                 )
-                viewModel.onPageChanged(mappedDisplayIdx)
+                viewModel.onPageChanged(currentDisplayIdx, furthestDisplayIndex = furthestDisplayIdx)
             }
     }
 
@@ -805,8 +868,9 @@ fun ReaderScreen(
         scope.launch {
             currentZoom = 1f
             if (state.settings.readerMode == ReaderMode.WEBTOON_VERTICAL) {
-                val listIdx = ReaderLayoutEngine.webtoonListIndexForDisplayPage(
-                    displayIndex = clamped,
+                val listIdx = WebtoonImageSlicer.listIndexForDisplayPage(
+                    items = state.webtoonDisplayItems,
+                    displayPageIndex = clamped,
                     hasPrevChapter = state.hasPrevChapter
                 )
                 if (animate) webtoonListState.animateScrollToItem(listIdx)
@@ -832,11 +896,11 @@ fun ReaderScreen(
         scope.launch {
             currentZoom = 1f
             if (state.settings.readerMode == ReaderMode.WEBTOON_VERTICAL) {
-                val cur = ReaderLayoutEngine.webtoonDisplayPageForListState(
-                    firstVisibleItemIndex = webtoonListState.firstVisibleItemIndex,
-                    lastVisibleItemIndex = webtoonListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                val (cur, _) = WebtoonImageSlicer.resolveVisibleDisplayPageIndices(
+                    items = state.webtoonDisplayItems,
+                    firstVisibleListIndex = webtoonListState.firstVisibleItemIndex,
+                    lastVisibleListIndex = webtoonListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
                         ?: webtoonListState.firstVisibleItemIndex,
-                    totalDisplayPages = state.displayPages.size,
                     hasPrevChapter = state.hasPrevChapter
                 )
                 if (forward && cur >= state.displayPages.lastIndex) {
@@ -845,8 +909,9 @@ fun ReaderScreen(
                     viewModel.openAdjacentChapter(next = false, startAtEnd = true)
                 } else {
                     val target = (cur + if (forward) 1 else -1).coerceIn(0, state.displayPages.lastIndex)
-                    val listIdx = ReaderLayoutEngine.webtoonListIndexForDisplayPage(
-                        displayIndex = target,
+                    val listIdx = WebtoonImageSlicer.listIndexForDisplayPage(
+                        items = state.webtoonDisplayItems,
+                        displayPageIndex = target,
                         hasPrevChapter = state.hasPrevChapter
                     )
                     webtoonListState.animateScrollToItem(listIdx)
@@ -1033,9 +1098,11 @@ fun ReaderScreen(
             }
 
             isWebtoon -> {
-                // Continuous vertical LazyColumn with zero spacing between pages + edge chapter cards
+                // Continuous vertical LazyColumn with 0.dp spacing between tiles/pages + edge chapter cards
+                val needsPixelProcessing = state.settings.autoCropBorders || state.settings.autoSplitDoublePages
                 LazyColumn(
                     state = webtoonListState,
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (state.hasPrevChapter) {
@@ -1047,22 +1114,35 @@ fun ReaderScreen(
                             )
                         }
                     }
-                    itemsIndexed(state.displayPages, key = { _, p -> p.key }) { _, page ->
+                    itemsIndexed(state.webtoonDisplayItems, key = { _, item -> item.key }) { _, item ->
+                        if (!needsPixelProcessing) {
+                            LaunchedEffect(item.displayPage.sourcePage.imageUrl) {
+                                viewModel.prepareWebtoonPageMetadata(item.displayPage.sourcePage)
+                            }
+                        }
                         ZoomableReaderContainer(
-                            resetZoomKey = page.key,
+                            resetZoomKey = item.key,
                             fillWidthOnly = true,
                             onZoomChanged = {},
                             onTapZone = ::handleTapZone
                         ) {
-                            ProcessedReaderImage(
-                                page = page,
-                                processor = viewModel.pageProcessor,
-                                autoCrop = state.settings.autoCropBorders,
-                                autoSplit = state.settings.autoSplitDoublePages,
-                                direction = state.settings.readingDirection,
-                                fillWidthOnly = true,
-                                onWidePageDetected = viewModel::onWidePageDetected
-                            )
+                            if (needsPixelProcessing) {
+                                ProcessedReaderImage(
+                                    page = item.displayPage,
+                                    processor = viewModel.pageProcessor,
+                                    autoCrop = state.settings.autoCropBorders,
+                                    autoSplit = state.settings.autoSplitDoublePages,
+                                    direction = state.settings.readingDirection,
+                                    fillWidthOnly = true,
+                                    onWidePageDetected = viewModel::onWidePageDetected
+                                )
+                            } else {
+                                WebtoonTileOrPageImage(
+                                    item = item,
+                                    slicer = viewModel.webtoonSlicer,
+                                    onWidePageDetected = viewModel::onWidePageDetected
+                                )
+                            }
                         }
                     }
                     if (state.hasNextChapter) {
@@ -1078,6 +1158,7 @@ fun ReaderScreen(
             }
 
             else -> {
+                val needsPixelProcessing = state.settings.autoCropBorders || state.settings.autoSplitDoublePages
                 HorizontalPager(
                     state = pagerState,
                     reverseLayout = isRtl,
@@ -1110,15 +1191,23 @@ fun ReaderScreen(
                                             .fillMaxSize(),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        ProcessedReaderImage(
-                                            page = p,
-                                            processor = viewModel.pageProcessor,
-                                            autoCrop = state.settings.autoCropBorders,
-                                            autoSplit = state.settings.autoSplitDoublePages,
-                                            direction = state.settings.readingDirection,
-                                            fillWidthOnly = false,
-                                            onWidePageDetected = viewModel::onWidePageDetected
-                                        )
+                                        if (needsPixelProcessing) {
+                                            ProcessedReaderImage(
+                                                page = p,
+                                                processor = viewModel.pageProcessor,
+                                                autoCrop = state.settings.autoCropBorders,
+                                                autoSplit = state.settings.autoSplitDoublePages,
+                                                direction = state.settings.readingDirection,
+                                                fillWidthOnly = false,
+                                                onWidePageDetected = viewModel::onWidePageDetected
+                                            )
+                                        } else {
+                                            HighQualityCoilPageImage(
+                                                page = p,
+                                                fillWidthOnly = false,
+                                                onWidePageDetected = viewModel::onWidePageDetected
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1134,15 +1223,23 @@ fun ReaderScreen(
                                 },
                                 onTapZone = ::handleTapZone
                             ) {
-                                ProcessedReaderImage(
-                                    page = page,
-                                    processor = viewModel.pageProcessor,
-                                    autoCrop = state.settings.autoCropBorders,
-                                    autoSplit = state.settings.autoSplitDoublePages,
-                                    direction = state.settings.readingDirection,
-                                    fillWidthOnly = false,
-                                    onWidePageDetected = viewModel::onWidePageDetected
-                                )
+                                if (needsPixelProcessing) {
+                                    ProcessedReaderImage(
+                                        page = page,
+                                        processor = viewModel.pageProcessor,
+                                        autoCrop = state.settings.autoCropBorders,
+                                        autoSplit = state.settings.autoSplitDoublePages,
+                                        direction = state.settings.readingDirection,
+                                        fillWidthOnly = false,
+                                        onWidePageDetected = viewModel::onWidePageDetected
+                                    )
+                                } else {
+                                    HighQualityCoilPageImage(
+                                        page = page,
+                                        fillWidthOnly = false,
+                                        onWidePageDetected = viewModel::onWidePageDetected
+                                    )
+                                }
                             }
                         }
                     }
@@ -1861,6 +1958,7 @@ private fun ProcessedReaderImage(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "Página ${page.originalIndex + 1}",
                 contentScale = if (fillWidthOnly) ContentScale.FillWidth else ContentScale.Fit,
+                filterQuality = FilterQuality.High,
                 modifier = Modifier.then(if (fillWidthOnly) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             )
         }
@@ -1894,6 +1992,182 @@ private fun ProcessedReaderImage(
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(color = Color(0xFFD48C46))
+            }
+        }
+    }
+}
+
+/**
+ * High-sharpness Coil [ImageRequest] for standard reader pages (`height <= 2048` or Paged mode).
+ * Avoids aggressive `DisplaySizeResolver` downsampling and RGB_565 banding.
+ */
+internal fun buildHighQualityPageImageRequest(
+    context: Context,
+    sourcePage: SourcePage,
+    retryNonce: Int = 0
+): ImageRequest {
+    val data: Any = if (sourcePage.isLocalFile) File(sourcePage.imageUrl) else sourcePage.imageUrl
+    return ImageRequest.Builder(context)
+        .data(data)
+        .apply { sourcePage.headers.forEach { (k, v) -> addHeader(k, v) } }
+        .size(Size.ORIGINAL)
+        .precision(Precision.EXACT)
+        .bitmapConfig(Bitmap.Config.ARGB_8888)
+        .allowRgb565(false)
+        .crossfade(false)
+        .setParameter("retry_nonce", retryNonce, memoryCacheKey = null)
+        .build()
+}
+
+@Composable
+private fun HighQualityCoilPageImage(
+    page: DisplayReaderPage,
+    fillWidthOnly: Boolean,
+    onWidePageDetected: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var retryNonce by remember(page.key) { mutableIntStateOf(0) }
+    var painterState by remember(page.key, retryNonce) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
+    val latestOnWideDetected by rememberUpdatedState(onWidePageDetected)
+
+    val imageRequest = remember(page.sourcePage.imageUrl, page.sourcePage.isLocalFile, page.sourcePage.headers, retryNonce) {
+        buildHighQualityPageImageRequest(context, page.sourcePage, retryNonce)
+    }
+
+    Box(
+        modifier = if (fillWidthOnly) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = "Página ${page.originalIndex + 1}",
+            contentScale = if (fillWidthOnly) ContentScale.FillWidth else ContentScale.Fit,
+            filterQuality = FilterQuality.High,
+            onState = { state ->
+                painterState = state
+                if (state is AsyncImagePainter.State.Success) {
+                    val d = state.result.drawable
+                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0 && d.intrinsicWidth > d.intrinsicHeight) {
+                        latestOnWideDetected(page.sourcePage.imageUrl)
+                    }
+                }
+            },
+            modifier = if (fillWidthOnly) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
+        )
+
+        when (painterState) {
+            is AsyncImagePainter.State.Loading, AsyncImagePainter.State.Empty -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Color(0xFFD48C46))
+                }
+            }
+            is AsyncImagePainter.State.Error -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp)
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Falha ao carregar página ${page.originalIndex + 1}",
+                        color = Color(0xFFE57373),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { retryNonce++ }) {
+                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Text("Tentar novamente")
+                    }
+                }
+            }
+            is AsyncImagePainter.State.Success -> Unit
+        }
+    }
+}
+
+@Composable
+private fun WebtoonTileOrPageImage(
+    item: ReaderDisplayItem,
+    slicer: WebtoonImageSlicer,
+    onWidePageDetected: (String) -> Unit
+) {
+    if (!item.isSlicedTile) {
+        HighQualityCoilPageImage(
+            page = item.displayPage,
+            fillWidthOnly = true,
+            onWidePageDetected = onWidePageDetected
+        )
+        return
+    }
+
+    val sliceRange = item.sliceRange ?: return
+    val localPath = item.localFilePath ?: return
+    val tileAspectRatio = (item.imageWidth.toFloat() / item.sliceHeight.coerceAtLeast(1).toFloat())
+        .coerceIn(0.05f, 20f)
+
+    var bitmap by remember(item.key) { mutableStateOf<Bitmap?>(null) }
+    var decodeFailed by remember(item.key) { mutableStateOf(false) }
+
+    LaunchedEffect(item.key, localPath, sliceRange) {
+        decodeFailed = false
+        val decoded = slicer.decodeTile(
+            localFilePath = localPath,
+            imageWidth = item.imageWidth,
+            sliceRange = sliceRange,
+            tileCacheKey = item.key
+        )
+        if (decoded != null && !decoded.isRecycled) {
+            bitmap = decoded
+            decodeFailed = false
+        } else {
+            bitmap = null
+            decodeFailed = true
+        }
+    }
+
+    val bmp = bitmap
+    when {
+        bmp != null && !bmp.isRecycled -> {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Página ${item.logicalPageIndex + 1} (${item.tileIndex + 1}/${item.totalTilesInPage})",
+                contentScale = ContentScale.FillWidth,
+                filterQuality = FilterQuality.High,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(tileAspectRatio)
+            )
+        }
+        decodeFailed -> {
+            // Safe fallback to high-quality Coil rendering if BitmapRegionDecoder cannot decode this format
+            if (item.tileIndex == 0) {
+                HighQualityCoilPageImage(
+                    page = item.displayPage,
+                    fillWidthOnly = true,
+                    onWidePageDetected = onWidePageDetected
+                )
+            }
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(tileAspectRatio),
+                contentAlignment = Alignment.Center
+            ) {
+                if (item.tileIndex == 0) {
+                    CircularProgressIndicator(color = Color(0xFFD48C46))
+                }
             }
         }
     }

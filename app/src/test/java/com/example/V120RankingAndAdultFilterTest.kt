@@ -5,7 +5,6 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppPreferences
@@ -49,7 +48,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
-import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -108,155 +106,157 @@ class V120RankingAndAdultFilterTest {
 
     @Test
     fun `MIGRATION_1_2 preserves v1 mangas and chapters and creates isAdult and ranking_read_events`() = runTest {
-        val dbName = "migration_v1_v2_${UUID.randomUUID()}.db"
-        val dbFile = context.getDatabasePath(dbName)
-        dbFile.parentFile?.mkdirs()
-        if (dbFile.exists()) dbFile.delete()
-
-        // Create a real Room v1 schema on disk with existing user data
-        val sqldb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
-        try {
-            sqldb.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `mangas` (
-                    `id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `url` TEXT NOT NULL,
-                    `title` TEXT NOT NULL, `coverUrl` TEXT NOT NULL, `author` TEXT NOT NULL,
-                    `artist` TEXT NOT NULL, `description` TEXT NOT NULL, `status` TEXT NOT NULL,
-                    `genres` TEXT NOT NULL, `inLibrary` INTEGER NOT NULL, `isLocal` INTEGER NOT NULL,
-                    `addedAt` INTEGER NOT NULL, `lastUpdatedAt` INTEGER NOT NULL, `lastReadAt` INTEGER NOT NULL,
-                    `lastReadChapterId` TEXT, `lastReadChapterTitle` TEXT, `lastReadPage` INTEGER NOT NULL,
-                    `unreadCount` INTEGER NOT NULL, `totalChapters` INTEGER NOT NULL, `downloadedCount` INTEGER NOT NULL,
-                    PRIMARY KEY(`id`)
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_mangas_sourceId` ON `mangas` (`sourceId`)")
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_mangas_inLibrary` ON `mangas` (`inLibrary`)")
-            sqldb.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `chapters` (
-                    `id` TEXT NOT NULL, `mangaId` TEXT NOT NULL, `sourceId` TEXT NOT NULL,
-                    `url` TEXT NOT NULL, `title` TEXT NOT NULL, `chapterNumber` REAL NOT NULL,
-                    `scanlator` TEXT NOT NULL, `language` TEXT NOT NULL, `uploadedAt` INTEGER NOT NULL,
-                    `discoveredAt` INTEGER NOT NULL, `isNew` INTEGER NOT NULL, `isRead` INTEGER NOT NULL,
-                    `lastPageRead` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL,
-                    `isDownloaded` INTEGER NOT NULL, `localPath` TEXT,
-                    PRIMARY KEY(`id`)
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_mangaId` ON `chapters` (`mangaId`)")
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_discoveredAt` ON `chapters` (`discoveredAt`)")
-            sqldb.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `bookmarks` (
-                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mangaId` TEXT NOT NULL,
-                    `mangaTitle` TEXT NOT NULL, `mangaCoverUrl` TEXT NOT NULL, `chapterId` TEXT NOT NULL,
-                    `chapterTitle` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL,
-                    `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_mangaId` ON `bookmarks` (`mangaId`)")
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_createdAt` ON `bookmarks` (`createdAt`)")
-            sqldb.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `download_tasks` (
-                    `chapterId` TEXT NOT NULL, `mangaId` TEXT NOT NULL, `sourceId` TEXT NOT NULL,
-                    `mangaTitle` TEXT NOT NULL, `mangaCoverUrl` TEXT NOT NULL, `chapterTitle` TEXT NOT NULL,
-                    `chapterUrl` TEXT NOT NULL, `status` TEXT NOT NULL, `progress` INTEGER NOT NULL,
-                    `totalPages` INTEGER NOT NULL, `priority` INTEGER NOT NULL, `errorMessage` TEXT,
-                    `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`chapterId`)
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tasks_status` ON `download_tasks` (`status`)")
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tasks_priority` ON `download_tasks` (`priority`)")
-            sqldb.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `source_configs` (
-                    `id` TEXT NOT NULL, `name` TEXT NOT NULL, `baseUrl` TEXT NOT NULL,
-                    `language` TEXT NOT NULL, `preset` TEXT NOT NULL, `isNative` INTEGER NOT NULL,
-                    `enabled` INTEGER NOT NULL, `displayOrder` INTEGER NOT NULL,
-                    `definitionJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`id`)
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `reading_history` (
-                    `mangaId` TEXT NOT NULL, `mangaTitle` TEXT NOT NULL, `mangaCoverUrl` TEXT NOT NULL,
-                    `sourceId` TEXT NOT NULL, `chapterId` TEXT NOT NULL, `chapterTitle` TEXT NOT NULL,
-                    `pageIndex` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL, `readAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`mangaId`)
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL("CREATE INDEX IF NOT EXISTS `index_reading_history_readAt` ON `reading_history` (`readAt`)")
-
-            // Seed v1 rows
-            sqldb.execSQL(
-                """
-                INSERT INTO mangas (
-                    id, sourceId, url, title, coverUrl, author, artist, description, status, genres,
-                    inLibrary, isLocal, addedAt, lastUpdatedAt, lastReadAt, lastReadChapterId,
-                    lastReadChapterTitle, lastReadPage, unreadCount, totalChapters, downloadedCount
-                ) VALUES (
-                    'mangadex_native::m-v1', 'mangadex_native', 'm-v1', 'Obra Legada v1', '',
-                    'Autor', 'Artista', 'Desc', 'Em andamento', 'Ação, Aventura',
-                    1, 0, 1000, 2000, 3000, 'mangadex_native::c-1', 'Cap. 1', 5, 1, 2, 0
-                )
-                """.trimIndent()
-            )
-            sqldb.execSQL(
-                """
-                INSERT INTO chapters (
-                    id, mangaId, sourceId, url, title, chapterNumber, scanlator, language,
-                    uploadedAt, discoveredAt, isNew, isRead, lastPageRead, totalPages, isDownloaded, localPath
-                ) VALUES (
-                    'mangadex_native::c-1', 'mangadex_native::m-v1', 'mangadex_native', 'c-1',
-                    'Cap. 1', 1.0, 'Scan', 'pt-br', 1000, 1000, 0, 1, 12, 12, 0, NULL
-                )
-                """.trimIndent()
-            )
-            sqldb.version = 1
-        } finally {
-            sqldb.close()
-        }
-
-        // Open with Room v2 + MIGRATION_1_2
-        val migratedDb = Room.databaseBuilder(context, TomoBirdDatabase::class.java, dbName)
-            .addMigrations(TomoBirdDatabase.MIGRATION_1_2)
-            .allowMainThreadQueries()
-            .build()
+        // Short DB name keeps the Robolectric temp path under Windows MAX_PATH (260 chars) including -journal/-wal.
+        val dbName = "m12.db"
+        context.deleteDatabase(dbName)
 
         try {
-            val preservedManga = migratedDb.mangaDao().getManga("mangadex_native::m-v1")
-            assertNotNull(preservedManga)
-            assertEquals("Obra Legada v1", preservedManga?.title)
-            assertTrue(preservedManga?.inLibrary == true)
-            assertFalse(preservedManga?.isAdult == true)
+            // Create a real Room v1 schema on disk with existing user data
+            val v1Db = context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null)
+            try {
+                v1Db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mangas` (
+                        `id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `url` TEXT NOT NULL,
+                        `title` TEXT NOT NULL, `coverUrl` TEXT NOT NULL, `author` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL, `description` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `genres` TEXT NOT NULL, `inLibrary` INTEGER NOT NULL, `isLocal` INTEGER NOT NULL,
+                        `addedAt` INTEGER NOT NULL, `lastUpdatedAt` INTEGER NOT NULL, `lastReadAt` INTEGER NOT NULL,
+                        `lastReadChapterId` TEXT, `lastReadChapterTitle` TEXT, `lastReadPage` INTEGER NOT NULL,
+                        `unreadCount` INTEGER NOT NULL, `totalChapters` INTEGER NOT NULL, `downloadedCount` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_mangas_sourceId` ON `mangas` (`sourceId`)")
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_mangas_inLibrary` ON `mangas` (`inLibrary`)")
+                v1Db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chapters` (
+                        `id` TEXT NOT NULL, `mangaId` TEXT NOT NULL, `sourceId` TEXT NOT NULL,
+                        `url` TEXT NOT NULL, `title` TEXT NOT NULL, `chapterNumber` REAL NOT NULL,
+                        `scanlator` TEXT NOT NULL, `language` TEXT NOT NULL, `uploadedAt` INTEGER NOT NULL,
+                        `discoveredAt` INTEGER NOT NULL, `isNew` INTEGER NOT NULL, `isRead` INTEGER NOT NULL,
+                        `lastPageRead` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL,
+                        `isDownloaded` INTEGER NOT NULL, `localPath` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_mangaId` ON `chapters` (`mangaId`)")
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapters_discoveredAt` ON `chapters` (`discoveredAt`)")
+                v1Db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `bookmarks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mangaId` TEXT NOT NULL,
+                        `mangaTitle` TEXT NOT NULL, `mangaCoverUrl` TEXT NOT NULL, `chapterId` TEXT NOT NULL,
+                        `chapterTitle` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_mangaId` ON `bookmarks` (`mangaId`)")
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_createdAt` ON `bookmarks` (`createdAt`)")
+                v1Db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `download_tasks` (
+                        `chapterId` TEXT NOT NULL, `mangaId` TEXT NOT NULL, `sourceId` TEXT NOT NULL,
+                        `mangaTitle` TEXT NOT NULL, `mangaCoverUrl` TEXT NOT NULL, `chapterTitle` TEXT NOT NULL,
+                        `chapterUrl` TEXT NOT NULL, `status` TEXT NOT NULL, `progress` INTEGER NOT NULL,
+                        `totalPages` INTEGER NOT NULL, `priority` INTEGER NOT NULL, `errorMessage` TEXT,
+                        `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`chapterId`)
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tasks_status` ON `download_tasks` (`status`)")
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tasks_priority` ON `download_tasks` (`priority`)")
+                v1Db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `source_configs` (
+                        `id` TEXT NOT NULL, `name` TEXT NOT NULL, `baseUrl` TEXT NOT NULL,
+                        `language` TEXT NOT NULL, `preset` TEXT NOT NULL, `isNative` INTEGER NOT NULL,
+                        `enabled` INTEGER NOT NULL, `displayOrder` INTEGER NOT NULL,
+                        `definitionJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reading_history` (
+                        `mangaId` TEXT NOT NULL, `mangaTitle` TEXT NOT NULL, `mangaCoverUrl` TEXT NOT NULL,
+                        `sourceId` TEXT NOT NULL, `chapterId` TEXT NOT NULL, `chapterTitle` TEXT NOT NULL,
+                        `pageIndex` INTEGER NOT NULL, `totalPages` INTEGER NOT NULL, `readAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`mangaId`)
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL("CREATE INDEX IF NOT EXISTS `index_reading_history_readAt` ON `reading_history` (`readAt`)")
 
-            val preservedChapter = migratedDb.chapterDao().getChapter("mangadex_native::c-1")
-            assertNotNull(preservedChapter)
-            assertEquals("Cap. 1", preservedChapter?.title)
-            assertTrue(preservedChapter?.isRead == true)
+                // Seed v1 rows
+                v1Db.execSQL(
+                    """
+                    INSERT INTO mangas (
+                        id, sourceId, url, title, coverUrl, author, artist, description, status, genres,
+                        inLibrary, isLocal, addedAt, lastUpdatedAt, lastReadAt, lastReadChapterId,
+                        lastReadChapterTitle, lastReadPage, unreadCount, totalChapters, downloadedCount
+                    ) VALUES (
+                        'mangadex_native::m-v1', 'mangadex_native', 'm-v1', 'Obra Legada v1', '',
+                        'Autor', 'Artista', 'Desc', 'Em andamento', 'Ação, Aventura',
+                        1, 0, 1000, 2000, 3000, 'mangadex_native::c-1', 'Cap. 1', 5, 1, 2, 0
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL(
+                    """
+                    INSERT INTO chapters (
+                        id, mangaId, sourceId, url, title, chapterNumber, scanlator, language,
+                        uploadedAt, discoveredAt, isNew, isRead, lastPageRead, totalPages, isDownloaded, localPath
+                    ) VALUES (
+                        'mangadex_native::c-1', 'mangadex_native::m-v1', 'mangadex_native', 'c-1',
+                        'Cap. 1', 1.0, 'Scan', 'pt-br', 1000, 1000, 0, 1, 12, 12, 0, NULL
+                    )
+                    """.trimIndent()
+                )
+                v1Db.execSQL("PRAGMA user_version = 1")
+            } finally {
+                v1Db.close()
+            }
 
-            // Verify ranking_read_events table exists and works
-            val hash = RankingSyncManager.computeChapterHash("mangadex_native", "m-v1", "c-1")
-            val rowId = migratedDb.rankingReadEventDao().insertIfAbsent(
-                RankingReadEventEntity(chapterHash = hash, recordedAt = 123456L, synced = false)
-            )
-            assertTrue(rowId > 0L)
-            val pending = migratedDb.rankingReadEventDao().getPendingEvents(50)
-            assertEquals(1, pending.size)
-            assertEquals(hash, pending.first().chapterHash)
-            assertFalse(pending.first().synced)
+            // Open with Room v2 + MIGRATION_1_2
+            val migratedDb = Room.databaseBuilder(context, TomoBirdDatabase::class.java, dbName)
+                .addMigrations(TomoBirdDatabase.MIGRATION_1_2)
+                .allowMainThreadQueries()
+                .build()
+
+            try {
+                val preservedManga = migratedDb.mangaDao().getManga("mangadex_native::m-v1")
+                assertNotNull(preservedManga)
+                assertEquals("Obra Legada v1", preservedManga?.title)
+                assertTrue(preservedManga?.inLibrary == true)
+                assertFalse(preservedManga?.isAdult == true)
+
+                val preservedChapter = migratedDb.chapterDao().getChapter("mangadex_native::c-1")
+                assertNotNull(preservedChapter)
+                assertEquals("Cap. 1", preservedChapter?.title)
+                assertTrue(preservedChapter?.isRead == true)
+
+                // Verify ranking_read_events table exists and works
+                val hash = RankingSyncManager.computeChapterHash("mangadex_native", "m-v1", "c-1")
+                val rowId = migratedDb.rankingReadEventDao().insertIfAbsent(
+                    RankingReadEventEntity(chapterHash = hash, recordedAt = 123456L, synced = false)
+                )
+                assertTrue(rowId > 0L)
+                val pending = migratedDb.rankingReadEventDao().getPendingEvents(50)
+                assertEquals(1, pending.size)
+                assertEquals(hash, pending.first().chapterHash)
+                assertFalse(pending.first().synced)
+            } finally {
+                migratedDb.close()
+            }
         } finally {
-            migratedDb.close()
-            dbFile.delete()
+            context.deleteDatabase(dbName)
         }
     }
 

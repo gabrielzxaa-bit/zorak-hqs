@@ -355,7 +355,7 @@ class JsonConfigSource(
         if (sel.pageImage.isBlank()) return emptyList()
         val imgs = document.select(sel.pageImage)
         return imgs.mapNotNull { img ->
-            val imgUrl = extractImageUrl(img, sel.pageImageAttr)
+            val imgUrl = extractImageUrl(img, sel.pageImageAttr, preferHighestSrcset = true)
             if (imgUrl.isBlank()) null else imgUrl
         }.distinct().mapIndexed { index, url ->
             SourcePage(index = index, imageUrl = url, headers = headers)
