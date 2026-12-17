@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "app": {
-    "versionCode": 10100,
-    "versionName": "1.1.0",
+    "versionCode": 10200,
+    "versionName": "1.2.0",
     "mandatory": false,
     "changelog": "Melhorias de desempenho, correções e atualização de compatibilidade.",
-    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.1.0/zorak-hqs-v1.1.0.apk",
-    "sha256": "39b5b751d841780761d458888e201eea3be1b622161fe34e54329e14d3a29605"
+    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.2.0/zorak-hqs-v1.2.0.apk",
+    "sha256": "2ca9334f081b6e8a70a030330df911b161dbf1c79920a77a1ddae52d80848faf"
   },
   "sources": {
     "version": 1,
