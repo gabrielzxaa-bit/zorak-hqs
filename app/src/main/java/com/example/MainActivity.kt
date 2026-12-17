@@ -61,7 +61,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -81,6 +84,8 @@ import androidx.navigation.toRoute
 import com.example.data.local.DownloadStatus
 import com.example.data.local.UserSettings
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.SplashSessionState
+import com.example.ui.components.ZorakSplashOverlay
 import com.example.ui.screens.details.MangaDetailScreen
 import com.example.ui.screens.details.MangaDetailViewModel
 import com.example.ui.screens.downloads.DownloadsScreen
@@ -165,15 +170,28 @@ class MainActivity : ComponentActivity() {
             }
 
             TomoBirdTheme(themeMode = resolvedSettings.themeMode) {
-                ZorakHqsAppRoot(
-                    container = container,
-                    settingsLoaded = settings != null,
-                    settings = resolvedSettings,
-                    volumeKeyEvents = _volumeKeyEvents.asSharedFlow(),
-                    pendingTabNavigation = _pendingTabNavigation.asStateFlow(),
-                    onPendingTabConsumed = { _pendingTabNavigation.value = null },
-                    onReaderVisibilityChanged = { active -> isReaderActive = active }
-                )
+                var showSplash by remember { mutableStateOf(SplashSessionState.shouldShow()) }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ZorakHqsAppRoot(
+                        container = container,
+                        settingsLoaded = settings != null,
+                        settings = resolvedSettings,
+                        volumeKeyEvents = _volumeKeyEvents.asSharedFlow(),
+                        pendingTabNavigation = _pendingTabNavigation.asStateFlow(),
+                        onPendingTabConsumed = { _pendingTabNavigation.value = null },
+                        onReaderVisibilityChanged = { active -> isReaderActive = active }
+                    )
+
+                    if (showSplash) {
+                        ZorakSplashOverlay(
+                            onFinished = {
+                                SplashSessionState.markPlayed()
+                                showSplash = false
+                            }
+                        )
+                    }
+                }
             }
         }
     }

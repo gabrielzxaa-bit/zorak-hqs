@@ -777,7 +777,6 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSwitchRow("Auto-Split de páginas duplas", "Divide páginas largas automaticamente", settings.autoSplitDoublePages, viewModel::setAutoSplit)
                     SettingsSwitchRow("Auto-Crop de bordas", "Remove margens brancas ou pretas", settings.autoCropBorders, viewModel::setAutoCrop)
-                    SettingsSwitchRow("Zonas de toque laterais", "Toque esquerdo/direito avança páginas", settings.tapZonesEnabled, viewModel::setTapZonesEnabled)
                     SettingsSwitchRow("Manter tela ligada", "Impede suspensão durante a leitura", settings.keepScreenOn, viewModel::setKeepScreenOn)
                     SettingsSwitchRow("Botões de volume para passar páginas", "Volume + / - avança e volta páginas", settings.volumeKeysNavigate, viewModel::setVolumeKeys)
                 }

@@ -12,6 +12,8 @@ import com.example.data.sources.SourcePage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -52,8 +54,21 @@ data class ReaderDisplayItem(
     val isSlicedTile: Boolean
         get() = totalTilesInPage > 1 && sliceRange != null && !localFilePath.isNullOrBlank() && imageWidth > 0
 
+    val sliceTop: Int
+        get() = sliceRange?.first ?: 0
+
+    val sliceBottom: Int
+        get() = sliceRange?.let { it.last + 1 } ?: imageHeight
+
     val sliceHeight: Int
         get() = sliceRange?.let { (it.last - it.first + 1).coerceAtLeast(1) } ?: imageHeight
+
+    val tileAspectRatio: Float
+        get() = if (imageWidth > 0 && sliceHeight > 0) {
+            (imageWidth.toFloat() / sliceHeight.toFloat()).coerceIn(0.05f, 20f)
+        } else {
+            0.7f
+        }
 }
 
 /**
@@ -88,6 +103,14 @@ class WebtoonImageSlicer(
     }
 
     private val metadataCache = ConcurrentHashMap<String, PageSliceMetadata>()
+    private val downloadLocks = ConcurrentHashMap<String, Mutex>()
+    private val fileDecoderLocks = ConcurrentHashMap<String, Mutex>()
+
+    private fun downloadLockFor(url: String): Mutex =
+        downloadLocks.computeIfAbsent(url) { Mutex() }
+
+    private fun decoderLockFor(filePath: String): Mutex =
+        fileDecoderLocks.computeIfAbsent(filePath) { Mutex() }
 
     fun getCachedMetadata(imageUrl: String): PageSliceMetadata? = metadataCache[imageUrl]
 
@@ -102,7 +125,13 @@ class WebtoonImageSlicer(
         }
         coroutineContext.ensureActive()
 
-        val localFile = resolveOrDownloadToDisk(page) ?: return@withContext null
+        val localFile = downloadLockFor(page.imageUrl).withLock {
+            val cachedAfterLock = metadataCache[page.imageUrl]
+            if (cachedAfterLock != null && File(cachedAfterLock.localFilePath).exists()) {
+                return@withLock File(cachedAfterLock.localFilePath)
+            }
+            resolveOrDownloadToDisk(page)
+        } ?: return@withContext null
         coroutineContext.ensureActive()
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -114,7 +143,9 @@ class WebtoonImageSlicer(
         val slices = computeVerticalSlices(width, height, DEFAULT_MAX_SLICE_HEIGHT)
         val needsSlicing = shouldSliceVertically(width, height, DEFAULT_MAX_SLICE_HEIGHT) && slices.size > 1
         val regionSupported = if (needsSlicing) {
-            probeRegionDecoderSupport(localFile)
+            decoderLockFor(localFile.absolutePath).withLock {
+                probeRegionDecoderSupport(localFile)
+            }
         } else {
             false
         }
@@ -132,8 +163,8 @@ class WebtoonImageSlicer(
 
     /**
      * Decodes a single vertical tile (`Rect(0, sliceRange.first, imageWidth, sliceRange.last + 1)`)
-     * on [Dispatchers.IO] using [BitmapRegionDecoder] with `Bitmap.Config.ARGB_8888` and
-     * `inSampleSize = 1` (unless `imageWidth > 2048`).
+     * on [Dispatchers.IO] using a per-file synchronized [BitmapRegionDecoder] with
+     * `Bitmap.Config.ARGB_8888` and `inSampleSize = 1` (unless `imageWidth > 2048`).
      */
     suspend fun decodeTile(
         localFilePath: String,
@@ -145,33 +176,46 @@ class WebtoonImageSlicer(
         coroutineContext.ensureActive()
 
         val file = File(localFilePath)
-        if (!file.exists() || imageWidth <= 0 || sliceRange.isEmpty()) return@withContext null
+        if (!file.exists() || file.length() <= 0L || imageWidth <= 0 || sliceRange.isEmpty()) {
+            return@withContext null
+        }
 
         val rect = Rect(0, sliceRange.first, imageWidth, sliceRange.last + 1)
         val sampleSize = computeTileSampleSize(imageWidth, DEFAULT_MAX_TILE_WIDTH)
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
 
-        try {
-            val decoder = openRegionDecoder(file) ?: return@withContext null
-            try {
+        decoderLockFor(file.absolutePath).withLock {
+            tileBitmapCache.get(tileCacheKey)?.takeIf { !it.isRecycled }?.let { return@withLock it }
+            coroutineContext.ensureActive()
+
+            for (attempt in 0 until MAX_TILE_DECODE_ATTEMPTS) {
                 coroutineContext.ensureActive()
-                val bitmap = decoder.decodeRegion(rect, options)
-                if (bitmap != null) {
-                    tileBitmapCache.put(tileCacheKey, bitmap)
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
-                bitmap
-            } finally {
-                runCatching { decoder.recycle() }
+                try {
+                    val decoder = openRegionDecoder(file)
+                    if (decoder == null) {
+                        if (attempt + 1 < MAX_TILE_DECODE_ATTEMPTS) continue else return@withLock null
+                    }
+                    try {
+                        coroutineContext.ensureActive()
+                        val bitmap = decoder.decodeRegion(rect, options)
+                        if (bitmap != null && !bitmap.isRecycled) {
+                            tileBitmapCache.put(tileCacheKey, bitmap)
+                            return@withLock bitmap
+                        }
+                    } finally {
+                        runCatching { decoder.recycle() }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: OutOfMemoryError) {
+                    tileBitmapCache.evictAll()
+                } catch (_: Exception) {
+                    // Retry once before returning null so the caller can fall back safely
+                }
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: OutOfMemoryError) {
-            tileBitmapCache.evictAll()
-            null
-        } catch (_: Exception) {
             null
         }
     }
@@ -199,16 +243,25 @@ class WebtoonImageSlicer(
                     body.byteStream().use { input ->
                         input.copyTo(out, bufferSize = 16 * 1024)
                     }
+                    out.flush()
+                    runCatching { out.fd.sync() }
                 }
             }
             if (tempFile.length() <= 0L) {
                 tempFile.delete()
                 return null
             }
-            if (target.exists()) target.delete()
+            // Atomic rename: never delete an existing valid target before rename succeeds on POSIX/Android.
             if (!tempFile.renameTo(target)) {
-                tempFile.copyTo(target, overwrite = true)
-                tempFile.delete()
+                if (target.exists() && target.length() > 0L) {
+                    tempFile.delete()
+                } else {
+                    target.delete()
+                    if (!tempFile.renameTo(target)) {
+                        tempFile.delete()
+                        return null
+                    }
+                }
             }
             trimDiskCacheIfNeeded()
             target
@@ -274,6 +327,7 @@ class WebtoonImageSlicer(
         const val DEFAULT_MAX_SLICE_HEIGHT = 2048
         const val DEFAULT_MAX_TILE_WIDTH = 2048
         const val LONG_ASPECT_RATIO_THRESHOLD = 2.5f
+        private const val MAX_TILE_DECODE_ATTEMPTS = 2
         private const val MAX_DISK_CACHE_BYTES = 120L * 1024L * 1024L
         private const val DISK_CACHE_TARGET_BYTES = 90L * 1024L * 1024L
 
@@ -367,9 +421,11 @@ class WebtoonImageSlicer(
                     meta.slices.size > 1
                 ) {
                     meta.slices.forEachIndexed { tileIdx, range ->
+                        val sliceTop = range.first
+                        val sliceBottom = range.last + 1
                         items.add(
                             ReaderDisplayItem(
-                                key = "${page.key}_tile_$tileIdx",
+                                key = "${page.key}_page_${page.originalIndex}_tile_${tileIdx}_${sliceTop}_${sliceBottom}",
                                 displayPage = page,
                                 logicalPageIndex = page.originalIndex,
                                 displayPageIndex = displayIdx,
@@ -383,9 +439,10 @@ class WebtoonImageSlicer(
                         )
                     }
                 } else {
+                    val fullBottom = meta?.height ?: 0
                     items.add(
                         ReaderDisplayItem(
-                            key = page.key,
+                            key = "${page.key}_page_${page.originalIndex}_tile_0_0_${fullBottom}",
                             displayPage = page,
                             logicalPageIndex = page.originalIndex,
                             displayPageIndex = displayIdx,

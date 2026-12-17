@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean stylized Zorak "Z" emblem centered within the 66x66dp safe zone (x: 32..76, y: 34..74) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,34 L74,34 L74,43 L49,65 L74,65 L74,74 L34,74 L34,65 L59,43 L34,43 Z" />
+    <!-- Subtle inner accent cut matching Zorak's helmet Z chevron -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,48 L43,48 L34,56 Z M74,60 L65,60 L74,52 Z" />
+</vector>

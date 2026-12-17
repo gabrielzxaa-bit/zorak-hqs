@@ -255,6 +255,70 @@ class WebtoonImageSlicerTest {
     }
 
     @Test
+    fun buildWebtoonDisplayItemsProducesUniqueCoordinateKeysPositiveAspectRatioAndContiguousSlices() {
+        val sourcePages = listOf(
+            SourcePage(index = 0, imageUrl = "https://cdn.example/long0.jpg"),
+            SourcePage(index = 1, imageUrl = "https://cdn.example/std1.jpg"),
+            SourcePage(index = 2, imageUrl = "https://cdn.example/long2.jpg")
+        )
+        val displayPages = sourcePages.map { p ->
+            DisplayReaderPage(
+                key = "ch99_${p.index}_FULL",
+                sourcePage = p,
+                originalIndex = p.index,
+                splitPart = PageSplitPart.FULL
+            )
+        }
+        val meta0 = PageSliceMetadata(
+            localFilePath = "/cache/long0.img",
+            width = 800,
+            height = 6000,
+            slices = WebtoonImageSlicer.computeVerticalSlices(800, 6000),
+            regionDecoderSupported = true
+        )
+        val meta2 = PageSliceMetadata(
+            localFilePath = "/cache/long2.img",
+            width = 1080,
+            height = 5500,
+            slices = WebtoonImageSlicer.computeVerticalSlices(1080, 5500),
+            regionDecoderSupported = true
+        )
+
+        val items = WebtoonImageSlicer.buildWebtoonDisplayItems(
+            displayPages = displayPages,
+            sliceMetadataByUrl = mapOf(
+                sourcePages[0].imageUrl to meta0,
+                sourcePages[2].imageUrl to meta2
+            )
+        )
+
+        // 3 tiles (page 0) + 1 unsliced (page 1) + 3 tiles (page 2) = 7 items
+        assertEquals(7, items.size)
+
+        // All keys MUST be unique and deterministic
+        val keys = items.map { it.key }
+        assertEquals(keys.size, keys.toSet().size)
+
+        // Every item MUST have a strictly positive aspectRatio
+        items.forEach { item ->
+            assertTrue("Expected positive aspectRatio for ${item.key}", item.tileAspectRatio > 0f)
+            assertTrue(
+                "Key ${item.key} must contain page, tile index, and coordinates",
+                item.key.contains("page_${item.logicalPageIndex}_tile_${item.tileIndex}_${item.sliceTop}_${item.sliceBottom}")
+            )
+        }
+
+        // Verify contiguous 0..height coverage for page 0 tiles
+        val page0Tiles = items.filter { it.logicalPageIndex == 0 }
+        assertEquals(3, page0Tiles.size)
+        assertEquals(0, page0Tiles.first().sliceTop)
+        assertEquals(6000, page0Tiles.last().sliceBottom)
+        for (i in 0 until page0Tiles.lastIndex) {
+            assertEquals(page0Tiles[i].sliceBottom, page0Tiles[i + 1].sliceTop)
+        }
+    }
+
+    @Test
     fun highQualityCoilRequestEnforcesOriginalSizeExactPrecisionAndArgb8888() {
         val page = SourcePage(
             index = 0,

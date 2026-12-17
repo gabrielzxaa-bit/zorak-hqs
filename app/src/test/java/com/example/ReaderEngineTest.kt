@@ -214,27 +214,20 @@ class ReaderEngineTest {
     }
 
     @Test
-    fun tapZonesAndEdgeSwipesRespectRtlAndLtr() {
-        assertEquals(
-            TapZoneAction.NEXT_PAGE,
-            ReaderLayoutEngine.resolveTapAction(TapZone.LEFT, tapZonesEnabled = true, direction = ReadingDirection.RTL)
-        )
-        assertEquals(
-            TapZoneAction.PREV_PAGE,
-            ReaderLayoutEngine.resolveTapAction(TapZone.RIGHT, tapZonesEnabled = true, direction = ReadingDirection.RTL)
-        )
-        assertEquals(
-            TapZoneAction.PREV_PAGE,
-            ReaderLayoutEngine.resolveTapAction(TapZone.LEFT, tapZonesEnabled = true, direction = ReadingDirection.LTR)
-        )
-        assertEquals(
-            TapZoneAction.NEXT_PAGE,
-            ReaderLayoutEngine.resolveTapAction(TapZone.RIGHT, tapZonesEnabled = true, direction = ReadingDirection.LTR)
-        )
-        assertEquals(
-            TapZoneAction.TOGGLE_CONTROLS,
-            ReaderLayoutEngine.resolveTapAction(TapZone.LEFT, tapZonesEnabled = false, direction = ReadingDirection.RTL)
-        )
+    fun singleTapAlwaysTogglesHudOnlyAndEdgeSwipesRespectRtlAndLtr() {
+        // Single tap anywhere on the reading area MUST exclusively toggle HUD (never navigate pages)
+        for (direction in ReadingDirection.entries) {
+            for (zone in TapZone.entries) {
+                assertEquals(
+                    TapZoneAction.TOGGLE_CONTROLS,
+                    ReaderLayoutEngine.resolveTapAction(zone, tapZonesEnabled = true, direction = direction)
+                )
+                assertEquals(
+                    TapZoneAction.TOGGLE_CONTROLS,
+                    ReaderLayoutEngine.resolveTapAction(zone, tapZonesEnabled = false, direction = direction)
+                )
+            }
+        }
 
         // Overscroll chapter transitions
         assertEquals(

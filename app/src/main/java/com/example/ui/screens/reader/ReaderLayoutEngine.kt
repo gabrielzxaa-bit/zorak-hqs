@@ -228,19 +228,17 @@ object ReaderLayoutEngine {
         return (firstVisibleItemIndex - offset).coerceIn(0, totalDisplayPages - 1)
     }
 
+    /**
+     * Single tap anywhere on the reading area EXCLUSIVELY toggles HUD controls visibility.
+     * Tap-to-navigate zones are intentionally disabled so page/chapter navigation only happens
+     * via explicit buttons, bottom bar controls, or natural scrolling/swiping.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun resolveTapAction(
         zone: TapZone,
         tapZonesEnabled: Boolean,
         direction: ReadingDirection
-    ): TapZoneAction {
-        if (!tapZonesEnabled || zone == TapZone.CENTER) return TapZoneAction.TOGGLE_CONTROLS
-        val isRtl = direction == ReadingDirection.RTL
-        return when (zone) {
-            TapZone.LEFT -> if (isRtl) TapZoneAction.NEXT_PAGE else TapZoneAction.PREV_PAGE
-            TapZone.RIGHT -> if (isRtl) TapZoneAction.PREV_PAGE else TapZoneAction.NEXT_PAGE
-            TapZone.CENTER -> TapZoneAction.TOGGLE_CONTROLS
-        }
-    }
+    ): TapZoneAction = TapZoneAction.TOGGLE_CONTROLS
 
     /**
      * Evaluates accumulated horizontal overscroll on the HorizontalPager boundary.
