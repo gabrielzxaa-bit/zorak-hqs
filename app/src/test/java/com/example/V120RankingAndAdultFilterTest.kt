@@ -226,7 +226,7 @@ class V120RankingAndAdultFilterTest {
 
             // Open with Room v2 + MIGRATION_1_2
             val migratedDb = Room.databaseBuilder(context, TomoBirdDatabase::class.java, dbName)
-                .addMigrations(TomoBirdDatabase.MIGRATION_1_2)
+                .addMigrations(TomoBirdDatabase.MIGRATION_1_2, TomoBirdDatabase.MIGRATION_2_3)
                 .allowMainThreadQueries()
                 .build()
 

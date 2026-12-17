@@ -13,6 +13,9 @@ import com.example.data.local.MangaEntity
 import com.example.data.local.MangaReadProgress
 import com.example.data.local.MangaUpdateGroupItem
 import com.example.data.local.ReadingHistoryEntity
+import com.example.data.local.ReadingStatus
+import com.example.data.local.ReadingStatusRules
+import com.example.data.local.readingStatusEnum
 import com.example.data.local.TomoBirdDatabase
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceManga
@@ -315,7 +318,7 @@ class MangaRepository(
         withContext(Dispatchers.IO) {
             val effectiveAllowAdult = allowAdultContent ?: isAdultAllowedNow()
             val library = db.mangaDao().getLibraryList()
-                .filter { !it.isLocal && (effectiveAllowAdult || !it.isAdult) }
+                .filter { !it.isLocal && ReadingStatusRules.shouldCheckForUpdates(it.readingStatusEnum) && (effectiveAllowAdult || !it.isAdult) }
             var totalNew = 0
             var failedCount = 0
             var containsAdultUpdates = false
@@ -356,12 +359,34 @@ class MangaRepository(
     suspend fun toggleLibrary(mangaId: String): Boolean = withContext(Dispatchers.IO) {
         val manga = db.mangaDao().getManga(mangaId) ?: return@withContext false
         val newState = !manga.inLibrary
-        db.mangaDao().setInLibrary(
-            mangaId = mangaId,
-            inLibrary = newState,
-            addedAt = if (newState) System.currentTimeMillis() else 0L
-        )
+        if (newState) {
+            db.mangaDao().addToLibraryWithStatus(
+                mangaId = mangaId,
+                addedAt = System.currentTimeMillis(),
+                status = ReadingStatusRules.initialStatusForNewLibraryEntry(null).name
+            )
+        } else {
+            db.mangaDao().setInLibrary(mangaId = mangaId, inLibrary = false, addedAt = 0L)
+        }
         newState
+    }
+
+    /**
+     * Define o status de leitura por ação explícita do usuário. Se a obra ainda não estiver
+     * na biblioteca, ela é salva automaticamente com o status escolhido.
+     */
+    suspend fun setReadingStatus(mangaId: String, status: ReadingStatus): Boolean = withContext(Dispatchers.IO) {
+        val manga = db.mangaDao().getManga(mangaId) ?: return@withContext false
+        if (manga.inLibrary) {
+            db.mangaDao().setReadingStatus(mangaId, status.name)
+        } else {
+            db.mangaDao().addToLibraryWithStatus(
+                mangaId = mangaId,
+                addedAt = System.currentTimeMillis(),
+                status = status.name
+            )
+        }
+        true
     }
 
     suspend fun migrateMangaSource(
@@ -424,6 +449,7 @@ class MangaRepository(
                 lastReadAt = oldManga.lastReadAt,
                 lastReadChapterTitle = oldManga.lastReadChapterTitle,
                 lastReadPage = oldManga.lastReadPage,
+                readingStatus = oldManga.readingStatus,
                 isAdult = oldManga.isAdult || details.isAdult || AdultContentFilter.isAdultTags(details.genres)
             )
 

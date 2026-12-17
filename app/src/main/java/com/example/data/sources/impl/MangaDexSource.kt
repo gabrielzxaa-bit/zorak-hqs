@@ -2,6 +2,8 @@ package com.example.data.sources.impl
 
 import com.example.data.network.NetworkClient
 import com.example.data.sources.MangaSource
+import com.example.data.sources.CatalogGenres
+import com.example.data.sources.MangaDexFilterQuery
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceChapter
 import com.example.data.sources.SourceManga
@@ -37,6 +39,7 @@ class MangaDexSource(
     override val baseUrl: String = apiBaseUrl.trimEnd('/')
     override val language: String = "pt-br / en"
     override val supportsLatest: Boolean = true
+    override val supportsCatalogFilters: Boolean = true
     override val headers: Map<String, String> = mapOf(
         "Accept" to "application/json",
         "Referer" to "https://mangadex.org/",
@@ -44,6 +47,9 @@ class MangaDexSource(
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    @Volatile private var cachedTagIds: Map<String, String>? = null
+    @Volatile private var lastTagFailureAt: Long = 0L
 
     override suspend fun getPopular(page: Int): SourcePageResult = withContext(Dispatchers.IO) {
         val offset = ((page - 1).coerceAtLeast(0)) * PAGE_SIZE
@@ -70,7 +76,7 @@ class MangaDexSource(
         page: Int,
         filters: SearchFilters
     ): SourcePageResult = withContext(Dispatchers.IO) {
-        val offset = ((page - 1).coerceAtLeast(0)) * PAGE_SIZE
+        val offset = MangaDexFilterQuery.offsetForPage(page, PAGE_SIZE)
         val sb = StringBuilder("$baseUrl/manga?limit=$PAGE_SIZE&offset=$offset&includes[]=cover_art")
         sb.append(buildContentRatingQuery())
         if (query.isNotBlank()) {
@@ -88,7 +94,40 @@ class MangaDexSource(
         if (filters.language != "all") {
             sb.append(buildAvailableLangQuery(filters.language))
         }
+        if (filters.catalog.hasFormatOrGenre) {
+            sb.append(MangaDexFilterQuery.queryString(filters.catalog, resolveTagIds()))
+        }
         parseMangaListResponse(networkClient.executeGet(sb.toString(), headers), offset)
+    }
+
+    /**
+     * Mapa chave-do-gênero -> UUID real da tag em `GET /manga/tag`, mantido em memória.
+     * Em caso de falha usa a tabela embutida (e tenta de novo após [TAG_RETRY_MS]).
+     */
+    internal suspend fun resolveTagIds(): Map<String, String> {
+        cachedTagIds?.let { return it }
+        val now = System.currentTimeMillis()
+        if (now - lastTagFailureAt < TAG_RETRY_MS) return CatalogGenres.fallbackTagIds
+        return try {
+            val body = networkClient.executeGet("$baseUrl/manga/tag", headers)
+            val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: JsonArray(emptyList())
+            val byName = LinkedHashMap<String, String>()
+            data.forEach { el ->
+                val obj = el as? JsonObject ?: return@forEach
+                val tagId = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val nameEn = ((obj["attributes"] as? JsonObject)?.get("name") as? JsonObject)
+                    ?.get("en")?.jsonPrimitive?.contentOrNull ?: return@forEach
+                byName[nameEn] = tagId
+            }
+            val resolved = MangaDexFilterQuery.mapTagsByName(byName)
+            cachedTagIds = resolved
+            resolved
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            lastTagFailureAt = System.currentTimeMillis()
+            CatalogGenres.fallbackTagIds
+        }
     }
 
     override suspend fun getMangaDetails(url: String): SourceMangaDetails = withContext(Dispatchers.IO) {
@@ -384,5 +423,6 @@ class MangaDexSource(
         const val DEFAULT_BASE_URL = "https://api.mangadex.org"
         const val API_USER_AGENT = "ZorakHQs/1.0 (Android; MangaDex-API-Client)"
         private const val PAGE_SIZE = 24
+        private const val TAG_RETRY_MS = 5 * 60 * 1000L
     }
 }

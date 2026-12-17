@@ -30,6 +30,12 @@ interface MangaDao {
     @Query("UPDATE mangas SET inLibrary = :inLibrary, addedAt = :addedAt WHERE id = :mangaId")
     suspend fun setInLibrary(mangaId: String, inLibrary: Boolean, addedAt: Long)
 
+    @Query("UPDATE mangas SET reading_status = :status WHERE id = :mangaId")
+    suspend fun setReadingStatus(mangaId: String, status: String)
+
+    @Query("UPDATE mangas SET inLibrary = 1, addedAt = :addedAt, reading_status = :status WHERE id = :mangaId")
+    suspend fun addToLibraryWithStatus(mangaId: String, addedAt: Long, status: String)
+
     @Query(
         "UPDATE mangas SET lastReadAt = :readAt, lastReadChapterId = :chapterId, " +
             "lastReadChapterTitle = :chapterTitle, lastReadPage = :page WHERE id = :mangaId"

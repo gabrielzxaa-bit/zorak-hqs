@@ -58,7 +58,8 @@ data class BackupManga(
     val lastReadChapterId: String? = null,
     val lastReadChapterTitle: String? = null,
     val lastReadPage: Int = 0,
-    val isAdult: Boolean = false
+    val isAdult: Boolean = false,
+    val readingStatus: String = "READING"
 )
 
 @Serializable
@@ -203,7 +204,8 @@ class BackupManager(
                         lastReadChapterId = m.lastReadChapterId,
                         lastReadChapterTitle = m.lastReadChapterTitle,
                         lastReadPage = m.lastReadPage,
-                        isAdult = m.isAdult
+                        isAdult = m.isAdult,
+                        readingStatus = com.example.data.local.ReadingStatus.fromStorage(m.readingStatus).name
                     )
                 },
                 chapters = chapters.map { c ->
@@ -356,7 +358,8 @@ class BackupManager(
                         lastReadChapterTitle = bm.lastReadChapterTitle ?: existing?.lastReadChapterTitle,
                         lastReadPage = bm.lastReadPage,
                         isAdult = bm.isAdult || (existing?.isAdult == true) ||
-                            com.example.util.AdultContentFilter.isAdultGenresString(bm.genres)
+                            com.example.util.AdultContentFilter.isAdultGenresString(bm.genres),
+                        readingStatus = com.example.data.local.ReadingStatus.fromStorage(bm.readingStatus).name
                     )
                 )
             }

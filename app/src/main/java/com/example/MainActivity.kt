@@ -1,5 +1,17 @@
-package com.example
+﻿package com.example
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -309,7 +321,7 @@ private fun ZorakHqsAppRoot(
 
     val tabs = listOf(
         TopLevelTab(LibraryRoute, "Biblioteca", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
-        TopLevelTab(UpdatesRoute, "Atualizações", Icons.Filled.History, Icons.Outlined.History, "nav_updates"),
+        TopLevelTab(UpdatesRoute, "AtualizaÃ§Ãµes", Icons.Filled.History, Icons.Outlined.History, "nav_updates"),
         TopLevelTab(ExploreRoute, "Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore")
     )
 
@@ -390,7 +402,7 @@ private fun ZorakHqsAppRoot(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Catálogos & Configurações",
+                            text = "CatÃ¡logos & ConfiguraÃ§Ãµes",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -523,7 +535,7 @@ private fun ZorakHqsAppRoot(
                     )
 
                     NavigationDrawerItem(
-                        label = { Text("Fontes Disponíveis") },
+                        label = { Text("Fontes DisponÃ­veis") },
                         selected = currentDest?.hasRoute<SourceManagerRoute>() == true,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -541,7 +553,7 @@ private fun ZorakHqsAppRoot(
                     )
 
                     NavigationDrawerItem(
-                        label = { Text("Configurações") },
+                        label = { Text("ConfiguraÃ§Ãµes") },
                         selected = currentDest?.hasRoute<SettingsRoute>() == true,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -571,59 +583,94 @@ private fun ZorakHqsAppRoot(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (isTopLevel && !useNavRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            tonalElevation = 3.dp
                         ) {
-                            tabs.forEach { tab ->
-                                val selected = currentDest?.hasRoute(tab.route::class) == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    icon = {
-                                        if (tab.route is UpdatesRoute && unreadUpdatesCount > 0) {
-                                            BadgedBox(
-                                                badge = {
-                                                    Badge(
-                                                        containerColor = MaterialTheme.colorScheme.tertiary,
-                                                        contentColor = MaterialTheme.colorScheme.onTertiary
-                                                    ) {
-                                                        Text(
-                                                            if (unreadUpdatesCount > 99) "99+"
-                                                            else unreadUpdatesCount.toString()
-                                                        )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .height(56.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                tabs.forEach { tab ->
+                                    val selected = currentDest?.hasRoute(tab.route::class) == true
+                                    val iconTint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                    val labelColor = if (selected) MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .selectable(
+                                                selected = selected,
+                                                onClick = { navigateToTab(tab.route) },
+                                                role = Role.Tab,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            )
+                                            .testTag(tab.tag),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(48.dp)
+                                                .height(26.dp)
+                                                .background(
+                                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                                    else Color.Transparent,
+                                                    shape = RoundedCornerShape(13.dp)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
+                                            if (tab.route is UpdatesRoute && unreadUpdatesCount > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(
+                                                            containerColor = MaterialTheme.colorScheme.tertiary,
+                                                            contentColor = MaterialTheme.colorScheme.onTertiary
+                                                        ) {
+                                                            Text(
+                                                                if (unreadUpdatesCount > 99) "99+"
+                                                                else unreadUpdatesCount.toString()
+                                                            )
+                                                        }
                                                     }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = iconVector,
+                                                        contentDescription = tab.label,
+                                                        tint = iconTint,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 }
-                                            ) {
+                                            } else {
                                                 Icon(
-                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = tab.label
+                                                    imageVector = iconVector,
+                                                    contentDescription = tab.label,
+                                                    tint = iconTint,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
                                         }
-                                    },
-                                    label = {
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = tab.label,
+                                            fontSize = 11.sp,
+                                            lineHeight = 13.sp,
+                                            color = labelColor,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.tertiary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag(tab.tag)
-                                )
+                                    }
+                                }
                             }
                         }
                     }

@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingHistoryEntity::class,
         RankingReadEventEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class TomoBirdDatabase : RoomDatabase() {
@@ -46,6 +46,15 @@ abstract class TomoBirdDatabase : RoomDatabase() {
             }
         }
 
+        const val MIGRATION_2_3_SQL: String =
+            "ALTER TABLE mangas ADD COLUMN reading_status TEXT NOT NULL DEFAULT 'READING'"
+
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(MIGRATION_2_3_SQL)
+            }
+        }
+
         @Volatile
         private var INSTANCE: TomoBirdDatabase? = null
 
@@ -56,7 +65,7 @@ abstract class TomoBirdDatabase : RoomDatabase() {
                     TomoBirdDatabase::class.java,
                     "tomobird.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -1,5 +1,26 @@
-package com.example.ui.screens.explore
+﻿package com.example.ui.screens.explore
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -68,6 +90,11 @@ import com.example.data.network.HttpStatusException
 import com.example.data.repository.GlobalSearchSection
 import com.example.data.sources.RegisteredSource
 import com.example.data.sources.SearchFilters
+import com.example.data.sources.CatalogFilterState
+import com.example.data.sources.CatalogGenres
+import com.example.data.sources.WorkFormat
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import com.example.data.sources.SourceManga
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaGridCard
@@ -103,6 +130,28 @@ data class ExploreUiState(
     val isGlobalSearching: Boolean = false,
     val allowAdultContent: Boolean = false,
     val discreetAdultMode: Boolean = false
+)
+
+/** Aplica novos filtros limpando a grade e resetando a paginação (página 1 = offset 0). */
+fun ExploreUiState.withFilters(filters: SearchFilters): ExploreUiState = copy(
+    filters = filters,
+    catalogItems = emptyList(),
+    currentPage = 1,
+    hasNextPage = false,
+    isLoading = false,
+    isLoadingMore = false,
+    errorMessage = null,
+    webViewBypassUrl = null
+)
+
+/** Filtros efetivos enviados à fonte: ordenação vem do feed (Populares/Recentes) e status vem do catálogo. */
+fun effectiveSearchFilters(feed: CatalogFeed, query: String, filters: SearchFilters): SearchFilters = filters.copy(
+    status = filters.catalog.status.ifBlank { filters.status },
+    sortBy = when (feed) {
+        CatalogFeed.POPULAR -> "popular"
+        CatalogFeed.LATEST -> "latest"
+        CatalogFeed.SEARCH -> if (query.isBlank()) "popular" else "relevance"
+    }
 )
 
 class ExploreViewModel(private val container: AppContainer) : ViewModel() {
@@ -227,14 +276,43 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun updateFilters(filters: SearchFilters) {
-        _uiState.update { it.copy(filters = filters) }
+        // Cancela requisições em andamento da lista anterior e zera a paginação (página 1 = offset 0).
+        catalogJob?.cancel()
+        val supports = sourceSupportsCatalogFilters(_uiState.value.selectedSourceId)
+        _uiState.update { cur ->
+            val reset = cur.withFilters(filters)
+            val legacySearch = !supports && (filters.catalog.status.isNotBlank() || filters.language != "pt-br")
+            if (legacySearch) reset.copy(feed = CatalogFeed.SEARCH) else reset
+        }
         if (_uiState.value.mode == ExploreMode.GLOBAL_SEARCH && _uiState.value.query.isNotBlank()) {
             performGlobalSearch()
         } else {
-            _uiState.update { it.copy(feed = CatalogFeed.SEARCH) }
             loadCatalog(reset = true)
         }
     }
+
+    fun removeFormat(format: WorkFormat) {
+        val cur = _uiState.value.filters
+        updateFilters(cur.copy(catalog = cur.catalog.toggleFormat(format)))
+    }
+
+    fun removeGenre(key: String) {
+        val cur = _uiState.value.filters
+        updateFilters(cur.copy(catalog = cur.catalog.toggleGenre(key)))
+    }
+
+    fun clearStatusFilter() {
+        val cur = _uiState.value.filters
+        updateFilters(cur.copy(status = "", catalog = cur.catalog.copy(status = "")))
+    }
+
+    fun clearCatalogFilters() {
+        val cur = _uiState.value.filters
+        updateFilters(cur.copy(status = "", catalog = CatalogFilterState()))
+    }
+
+    fun sourceSupportsCatalogFilters(sourceId: String?): Boolean =
+        sourceId?.let { container.sourceRegistry.getSourceById(it)?.supportsCatalogFilters } == true
 
     fun submitSearch() {
         val state = _uiState.value
@@ -272,7 +350,17 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
             try {
-                val result = when (feedSnapshot) {
+                val supportsCatalogFilters = sourceSupportsCatalogFilters(sourceId)
+                val result = if (supportsCatalogFilters &&
+                    (feedSnapshot == CatalogFeed.SEARCH || filtersSnapshot.catalog.isActive)
+                ) {
+                    container.repository.searchInSource(
+                        sourceId = sourceId,
+                        query = querySnapshot.trim(),
+                        page = nextPage,
+                        filters = effectiveSearchFilters(feedSnapshot, querySnapshot, filtersSnapshot)
+                    )
+                } else when (feedSnapshot) {
                     CatalogFeed.POPULAR -> container.repository.fetchPopular(sourceId, nextPage)
                     CatalogFeed.LATEST -> container.repository.fetchLatest(sourceId, nextPage)
                     CatalogFeed.SEARCH -> container.repository.searchInSource(
@@ -305,7 +393,7 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
                     cur.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        errorMessage = e.message ?: "Erro ao consultar catálogo.",
+                        errorMessage = e.message ?: "Erro ao consultar catÃ¡logo.",
                         webViewBypassUrl = webUrl
                     )
                 }
@@ -358,49 +446,69 @@ fun ExploreScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = onOpenDrawer,
-                        modifier = Modifier.testTag("open_drawer_button")
-                    ) {
-                        Icon(Icons.Default.Menu, contentDescription = "Abrir menu lateral")
-                    }
-                },
-                title = {
-                    Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .height(48.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier.size(38.dp).testTag("open_drawer_button")
+                ) {
+                    Icon(Icons.Default.Menu, contentDescription = "Abrir menu lateral", modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                    Text(
+                        text = "Explorar",
+                        fontSize = 18.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (selectedReg != null) {
                         Text(
-                            text = "Explorar",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                            text = "Fonte: ${selectedReg.config.name} (${selectedReg.config.language.uppercase()})",
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.secondary
                         )
-                        if (selectedReg != null) {
-                            Text(
-                                text = "Fonte: ${selectedReg.config.name} (${selectedReg.config.language.uppercase()})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                actions = {
-                    IconButton(
-                        onClick = { showFilterSheet = true },
-                        modifier = Modifier.testTag("explore_filter_button")
-                    ) {
-                        Icon(Icons.Default.FilterList, contentDescription = "Filtros de busca")
-                    }
-                    IconButton(
-                        onClick = onOpenSourceManager,
-                        modifier = Modifier.testTag("explore_sources_button")
-                    ) {
-                        Icon(Icons.Default.Extension, contentDescription = "Gerenciar fontes")
                     }
                 }
-            )
+                IconButton(
+                    onClick = { showFilterSheet = true },
+                    modifier = Modifier.size(38.dp).testTag("explore_filter_button")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (state.filters.catalog.activeFilterCount > 0) {
+                                Badge(containerColor = MaterialTheme.colorScheme.tertiary) {
+                                    Text(
+                                        text = state.filters.catalog.activeFilterCount.toString(),
+                                        modifier = Modifier.testTag("explore_filter_count")
+                                    )
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.FilterList, contentDescription = "Filtros de busca", modifier = Modifier.size(20.dp))
+                    }
+                }
+                IconButton(
+                    onClick = onOpenSourceManager,
+                    modifier = Modifier.size(38.dp).testTag("explore_sources_button")
+                ) {
+                    Icon(Icons.Default.Extension, contentDescription = "Gerenciar fontes", modifier = Modifier.size(20.dp))
+                }
+            }
         }
     ) { innerPadding ->
         Column(
@@ -408,110 +516,124 @@ fun ExploreScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Segmented Switch: Catálogo vs Busca Global
-            SingleChoiceSegmentedButtonRow(
+            // Segmented Switch: CatÃ¡logo vs Busca Global
+            CompactModeSelector(
+                mode = state.mode,
+                onModeChange = viewModel::setMode,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                SegmentedButton(
-                    selected = state.mode == ExploreMode.CATALOG,
-                    onClick = { viewModel.setMode(ExploreMode.CATALOG) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    modifier = Modifier.testTag("explore_mode_catalog")
-                ) {
-                    Text("Catálogo")
-                }
-                SegmentedButton(
-                    selected = state.mode == ExploreMode.GLOBAL_SEARCH,
-                    onClick = { viewModel.setMode(ExploreMode.GLOBAL_SEARCH) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    modifier = Modifier.testTag("explore_mode_global")
-                ) {
-                    Text("Busca Global")
-                }
-            }
-
+                    .padding(horizontal = 12.dp)
+            )
+            Spacer(Modifier.height(6.dp))
             // Search bar
-            OutlinedTextField(
+            CompactSearchField(
                 value = state.query,
                 onValueChange = viewModel::updateQuery,
-                placeholder = {
-                    Text(
-                        if (state.mode == ExploreMode.GLOBAL_SEARCH) {
-                            "Buscar em todas as fontes ativas..."
-                        } else {
-                            "Buscar mangás nesta fonte..."
-                        }
-                    )
+                placeholder = if (state.mode == ExploreMode.GLOBAL_SEARCH) {
+                    "Buscar em todas as fontes ativas..."
+                } else {
+                    "Buscar mangás nesta fonte..."
                 },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.query.isNotBlank()) {
-                            IconButton(onClick = {
-                                viewModel.updateQuery("")
-                                if (state.mode == ExploreMode.CATALOG) {
-                                    viewModel.selectFeed(CatalogFeed.POPULAR)
-                                }
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "Limpar busca")
-                            }
-                        }
-                        IconButton(
-                            onClick = viewModel::submitSearch,
-                            modifier = Modifier.testTag("explore_search_submit")
-                        ) {
-                            Icon(Icons.Default.TravelExplore, contentDescription = "Executar busca")
-                        }
+                onClear = {
+                    viewModel.updateQuery("")
+                    if (state.mode == ExploreMode.CATALOG) {
+                        viewModel.selectFeed(CatalogFeed.POPULAR)
                     }
                 },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
+                onSubmit = viewModel::submitSearch,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp)
                     .testTag("explore_search_input")
             )
+            Spacer(Modifier.height(6.dp))
 
             if (state.activeSources.isEmpty()) {
                 EmptyStateBanner(
                     title = "Nenhuma fonte ativa",
-                    subtitle = "Ative uma ou mais fontes em Fontes Disponíveis para explorar catálogos.",
-                    primaryActionLabel = "Abrir Fontes Disponíveis",
+                    subtitle = "Ative uma ou mais fontes em Fontes DisponÃ­veis para explorar catÃ¡logos.",
+                    primaryActionLabel = "Abrir Fontes DisponÃ­veis",
                     onPrimaryAction = onOpenSourceManager
                 )
             } else if (state.mode == ExploreMode.CATALOG) {
-                // Popular / Latest chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = state.feed == CatalogFeed.POPULAR,
-                        onClick = { viewModel.selectFeed(CatalogFeed.POPULAR) },
-                        label = { Text("Populares") },
-                        modifier = Modifier.testTag("explore_tab_popular")
-                    )
-                    if (selectedReg?.source?.supportsLatest == true) {
-                        FilterChip(
-                            selected = state.feed == CatalogFeed.LATEST,
-                            onClick = { viewModel.selectFeed(CatalogFeed.LATEST) },
-                            label = { Text("Recentes") },
-                            modifier = Modifier.testTag("explore_tab_latest")
-                        )
-                    }
-                    if (state.feed == CatalogFeed.SEARCH && state.query.isNotBlank()) {
-                        FilterChip(
-                            selected = true,
-                            onClick = {},
-                            label = { Text("Busca: ${state.query}") }
-                        )
+                // Populares / Recentes + chips removíveis (formatos, categorias e status) numa única linha
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    val activeFormats = WorkFormat.entries.filter { it in state.filters.catalog.formats }
+                    val activeGenres = CatalogGenres.all.filter { it.key in state.filters.catalog.genres }
+                    val activeStatus = state.filters.catalog.status
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("explore_chips_row"),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "feed_popular") {
+                            CompactFeedChip(
+                                label = "Populares",
+                                selected = state.feed == CatalogFeed.POPULAR,
+                                onClick = { viewModel.selectFeed(CatalogFeed.POPULAR) },
+                                modifier = Modifier.testTag("explore_tab_popular")
+                            )
+                        }
+                        if (selectedReg?.source?.supportsLatest == true) {
+                            item(key = "feed_latest") {
+                                CompactFeedChip(
+                                    label = "Recentes",
+                                    selected = state.feed == CatalogFeed.LATEST,
+                                    onClick = { viewModel.selectFeed(CatalogFeed.LATEST) },
+                                    modifier = Modifier.testTag("explore_tab_latest")
+                                )
+                            }
+                        }
+                        if (state.feed == CatalogFeed.SEARCH && state.query.isNotBlank()) {
+                            item(key = "feed_search") {
+                                CompactFeedChip(
+                                    label = "Busca: ${state.query}",
+                                    selected = true,
+                                    onClick = {}
+                                )
+                            }
+                        }
+                        items(activeFormats, key = { "format_${it.name}" }) { format ->
+                            RemovableFilterChip(
+                                label = format.label,
+                                onRemove = { viewModel.removeFormat(format) }
+                            )
+                        }
+                        items(activeGenres, key = { "genre_${it.key}" }) { genre ->
+                            RemovableFilterChip(
+                                label = genre.label,
+                                onRemove = { viewModel.removeGenre(genre.key) }
+                            )
+                        }
+                        if (activeStatus.isNotBlank()) {
+                            item(key = "status_filter") {
+                                RemovableFilterChip(
+                                    label = when (activeStatus) {
+                                        "ongoing" -> "Em andamento"
+                                        "completed" -> "Concluído"
+                                        "hiatus" -> "Em hiato"
+                                        else -> activeStatus
+                                    },
+                                    onRemove = viewModel::clearStatusFilter
+                                )
+                            }
+                        }
                     }
                 }
+                if (state.filters.catalog.hasFormatOrGenre &&
+                    !viewModel.sourceSupportsCatalogFilters(state.selectedSourceId)
+                ) {
+                    Text(
+                        text = "Esta fonte não expõe filtro de formato/gênero por API; eles não afetam esta lista.",
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
 
                 when {
                     state.isLoading -> {
@@ -522,7 +644,7 @@ fun ExploreScreen(
                             ) {
                                 CircularProgressIndicator(color = MaterialTheme.colorScheme.tertiary)
                                 Text(
-                                    text = "Carregando catálogo...",
+                                    text = "Carregando catÃ¡logo...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -547,10 +669,19 @@ fun ExploreScreen(
                     }
 
                     state.catalogItems.isEmpty() -> {
-                        EmptyStateBanner(
-                            title = "Nenhum mangá encontrado",
-                            subtitle = "Tente outro termo de busca, mude os filtros ou troque a fonte ativa."
-                        )
+                        if (state.filters.catalog.activeFilterCount > 0) {
+                            EmptyStateBanner(
+                                title = "Nenhuma obra encontrada",
+                                subtitle = "Nenhum resultado com os filtros selecionados. Remova ou ajuste formatos, categorias ou status.",
+                                primaryActionLabel = "Limpar filtros",
+                                onPrimaryAction = viewModel::clearCatalogFilters
+                            )
+                        } else {
+                            EmptyStateBanner(
+                                title = "Nenhum mangá encontrado",
+                                subtitle = "Tente outro termo de busca ou troque a fonte ativa."
+                            )
+                        }
                     }
 
                     else -> {
@@ -627,7 +758,7 @@ fun ExploreScreen(
                     state.globalSections.isEmpty() -> {
                         EmptyStateBanner(
                             title = "Busca Global Multi-Fontes",
-                            subtitle = "Digite o título de um mangá acima e toque na lupa para pesquisar simultaneamente em todas as suas fontes ativas."
+                            subtitle = "Digite o tÃ­tulo de um mangÃ¡ acima e toque na lupa para pesquisar simultaneamente em todas as suas fontes ativas."
                         )
                     }
 
@@ -722,75 +853,195 @@ fun ExploreScreen(
     }
 
     if (showFilterSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showFilterSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            var tempStatus by remember { mutableStateOf(state.filters.status) }
-            var tempSort by remember { mutableStateOf(state.filters.sortBy) }
-            var tempLang by remember { mutableStateOf(state.filters.language) }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("Filtros do Catálogo", style = MaterialTheme.typography.headlineSmall)
-
-                Text("Status da Obra", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "" to "Todos",
-                        "ongoing" to "Em andamento",
-                        "completed" to "Concluído",
-                        "hiatus" to "Em hiato"
-                    ).forEach { (key, label) ->
-                        FilterChip(
-                            selected = tempStatus == key,
-                            onClick = { tempStatus = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                Text("Ordenar por", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("popular" to "Populares", "latest" to "Recentes", "relevance" to "Relevância").forEach { (key, label) ->
-                        FilterChip(
-                            selected = tempSort == key,
-                            onClick = { tempSort = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                Text("Idioma prioritário", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("pt-br" to "PT-BR", "en" to "EN", "es" to "ES", "all" to "Todos").forEach { (key, label) ->
-                        FilterChip(
-                            selected = tempLang == key,
-                            onClick = { tempLang = key },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        viewModel.updateFilters(
-                            SearchFilters(status = tempStatus, language = tempLang, sortBy = tempSort)
-                        )
-                        showFilterSheet = false
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("apply_explore_filters")
-                ) {
-                    Text("Aplicar Filtros")
-                }
-                Spacer(Modifier.height(16.dp))
+        ExploreFilterSheet(
+            current = state.filters,
+            sourceSupportsCatalogFilters = viewModel.sourceSupportsCatalogFilters(state.selectedSourceId),
+            onDismiss = { showFilterSheet = false },
+            onApply = { filters ->
+                showFilterSheet = false
+                viewModel.updateFilters(filters)
             }
+        )
+    }
+}
+
+
+@Composable
+private fun CompactModeSelector(
+    mode: ExploreMode,
+    onModeChange: (ExploreMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val outline = MaterialTheme.colorScheme.outline
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = modifier
+                .height(34.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .border(1.dp, outline, RoundedCornerShape(17.dp))
+        ) {
+            val items = listOf(
+                Triple(ExploreMode.CATALOG, "Catálogo", "explore_mode_catalog"),
+                Triple(ExploreMode.GLOBAL_SEARCH, "Busca Global", "explore_mode_global")
+            )
+            items.forEachIndexed { index, (m, label, tag) ->
+                val selected = mode == m
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+                        )
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onModeChange(m) })
+                        .testTag(tag),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selected) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (index == 0) {
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(outline))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val textStyle = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    Surface(
+        modifier = modifier.height(40.dp),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = textStyle,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = textStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (value.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClear),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Limpar busca",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSubmit)
+                    .testTag("explore_search_submit"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.TravelExplore,
+                    contentDescription = "Executar busca",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactFeedChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(30.dp),
+        shape = shape,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

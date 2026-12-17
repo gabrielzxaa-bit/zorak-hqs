@@ -31,7 +31,8 @@ data class MangaEntity(
     val unreadCount: Int = 0,
     val totalChapters: Int = 0,
     val downloadedCount: Int = 0,
-    @ColumnInfo(defaultValue = "0") val isAdult: Boolean = false
+    @ColumnInfo(defaultValue = "0") val isAdult: Boolean = false,
+    @ColumnInfo(name = "reading_status", defaultValue = "'READING'") val readingStatus: String = ReadingStatus.DEFAULT_STORAGE_VALUE
 )
 
 @Entity(

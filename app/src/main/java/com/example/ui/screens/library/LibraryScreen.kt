@@ -5,6 +5,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,6 +75,8 @@ import com.example.AppContainer
 import com.example.data.local.LibraryViewMode
 import com.example.data.local.MangaEntity
 import com.example.data.local.MangaReadProgress
+import com.example.data.local.ReadingStatus
+import com.example.data.local.readingStatusEnum
 import com.example.data.local.UserSettings
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaGridCard
@@ -105,7 +116,10 @@ data class LibraryUiState(
     val searchQuery: String = "",
     val isRefreshing: Boolean = false,
     val isImporting: Boolean = false,
-    val settings: UserSettings = UserSettings()
+    val settings: UserSettings = UserSettings(),
+    val selectedStatus: ReadingStatus? = null,
+    val statusCounts: Map<ReadingStatus, Int> = emptyMap(),
+    val totalLibraryCount: Int = 0
 )
 
 class LibraryViewModel(private val container: AppContainer) : ViewModel() {
@@ -116,6 +130,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
     private val searchQuery = MutableStateFlow("")
     private val isRefreshing = MutableStateFlow(false)
     private val isImporting = MutableStateFlow(false)
+    private val selectedStatus = MutableStateFlow<ReadingStatus?>(null)
 
     private val _events = MutableSharedFlow<String>()
     val events = _events.asSharedFlow()
@@ -139,16 +154,21 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
             settings = settings
         )
     }.combine(
-        combine(selectedSort, searchQuery, isRefreshing, isImporting) { sort, q, r, imp ->
-            listOf(sort, q, r, imp)
+        combine(selectedSort, searchQuery, isRefreshing, isImporting, selectedStatus) { sort, q, r, imp, st ->
+            listOf(sort, q, r, imp, st)
         }
     ) { state, extras ->
         val sort = extras[0] as LibrarySort
         val query = extras[1] as String
         val refreshing = extras[2] as Boolean
         val importing = extras[3] as Boolean
+        val statusFilter = extras[4] as ReadingStatus?
+        val statusCounts = ReadingStatus.entries.associateWith { st ->
+            state.mangas.count { it.readingStatusEnum == st }
+        }
         val filtered = state.mangas
             .filter { manga ->
+                val matchesStatus = statusFilter == null || manga.readingStatusEnum == statusFilter
                 val matchesFilter = when (state.selectedFilter) {
                     LibraryFilter.ALL -> true
                     LibraryFilter.READING -> manga.lastReadAt > 0L && manga.unreadCount > 0
@@ -158,7 +178,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 val matchesSource = state.selectedSourceId == null || manga.sourceId == state.selectedSourceId
                 val matchesQuery = query.isBlank() || manga.title.contains(query.trim(), ignoreCase = true)
-                matchesFilter && matchesSource && matchesQuery
+                matchesFilter && matchesSource && matchesQuery && matchesStatus
             }
             .let { list ->
                 when (sort) {
@@ -173,7 +193,10 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
             selectedSort = sort,
             searchQuery = query,
             isRefreshing = refreshing,
-            isImporting = importing
+            isImporting = importing,
+            selectedStatus = statusFilter,
+            statusCounts = statusCounts,
+            totalLibraryCount = state.mangas.size
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
@@ -194,6 +217,10 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setSourceFilter(sourceId: String?) {
         selectedSourceId.value = if (selectedSourceId.value == sourceId) null else sourceId
+    }
+
+    fun setStatusFilter(status: ReadingStatus?) {
+        selectedStatus.value = status
     }
 
     fun setSort(sort: LibrarySort) {
@@ -496,6 +523,32 @@ fun LibraryScreen(
                 }
             }
 
+            // Reading status chips (30dp, compact)
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("library_status_row")
+                ) {
+                    item(key = "status_all") {
+                        LibraryStatusChip(
+                            label = "Todos (${state.totalLibraryCount})",
+                            selected = state.selectedStatus == null,
+                            onClick = { viewModel.setStatusFilter(null) },
+                            modifier = Modifier.testTag("library_status_all")
+                        )
+                    }
+                    items(ReadingStatus.entries, key = { it.name }) { st ->
+                        LibraryStatusChip(
+                            label = "${st.label} (${state.statusCounts[st] ?: 0})",
+                            selected = state.selectedStatus == st,
+                            onClick = { viewModel.setStatusFilter(if (state.selectedStatus == st) null else st) },
+                            modifier = Modifier.testTag("library_status_${st.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = state.isImporting) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LinearProgressIndicator(
@@ -519,6 +572,7 @@ fun LibraryScreen(
             ) {
                 val isUnfiltered = state.searchQuery.isBlank() &&
                     state.selectedFilter == LibraryFilter.ALL &&
+                    state.selectedStatus == null &&
                     state.selectedSourceId == null
                 if (state.mangas.isEmpty()) {
                     LazyColumn(
@@ -570,6 +624,7 @@ fun LibraryScreen(
                                 downloadedCount = manga.downloadedCount,
                                 readProgressLabel = readLabel,
                                 lastReadSubtitle = manga.lastReadChapterTitle?.let { "Último: $it" },
+                                readingStatus = manga.readingStatusEnum.takeIf { state.selectedStatus != ReadingStatus.READING && it != ReadingStatus.READING },
                                 headers = viewModel.sourceHeaders(manga.sourceId),
                                 isAdult = manga.isAdult,
                                 discreetMode = state.settings.discreetAdultMode,
@@ -599,6 +654,7 @@ fun LibraryScreen(
                                 newChaptersCount = state.newChapterCounts[manga.id] ?: 0,
                                 downloadedCount = manga.downloadedCount,
                                 readProgressLabel = readLabel,
+                                readingStatus = manga.readingStatusEnum.takeIf { state.selectedStatus != ReadingStatus.READING && it != ReadingStatus.READING },
                                 headers = viewModel.sourceHeaders(manga.sourceId),
                                 isAdult = manga.isAdult,
                                 discreetMode = state.settings.discreetAdultMode,
@@ -609,6 +665,38 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryStatusChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(30.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

@@ -221,6 +221,16 @@ class MangaDetailViewModel(
         }
     }
 
+    fun setReadingStatus(status: com.example.data.local.ReadingStatus) {
+        viewModelScope.launch {
+            val wasInLibrary = uiState.value.manga?.inLibrary == true
+            val ok = container.repository.setReadingStatus(mangaId, status)
+            if (ok && !wasInLibrary) {
+                _events.emit(DetailSnackbarEvent("Adicionado à Biblioteca como \"${status.label}\"."))
+            }
+        }
+    }
+
     fun toggleSort() {
         sortDesc.value = !sortDesc.value
     }
@@ -643,6 +653,11 @@ fun MangaDetailScreen(
                             Text(if (manga.inLibrary) "Na Estante" else "Favoritar")
                         }
                     }
+
+                    com.example.ui.components.ReadingStatusPill(
+                        current = if (manga.inLibrary) com.example.data.local.ReadingStatus.fromStorage(manga.readingStatus) else null,
+                        onSelect = viewModel::setReadingStatus
+                    )
 
                     if (!manga.isLocal) {
                         Row(

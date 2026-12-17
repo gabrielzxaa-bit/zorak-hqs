@@ -4,7 +4,8 @@ data class SearchFilters(
     val status: String = "", // "", "ongoing", "completed", "hiatus"
     val language: String = "pt-br",
     val genre: String = "",
-    val sortBy: String = "popular" // "popular", "latest", "relevance"
+    val sortBy: String = "popular", // "popular", "latest", "relevance"
+    val catalog: CatalogFilterState = CatalogFilterState()
 )
 
 data class SourceManga(
@@ -62,6 +63,9 @@ interface MangaSource {
     val language: String
     val supportsLatest: Boolean
     val headers: Map<String, String>
+
+    /** Indica se a fonte aplica formato/gênero nativamente em [search] (via [SearchFilters.catalog]). */
+    val supportsCatalogFilters: Boolean get() = false
 
     suspend fun search(
         query: String,

@@ -203,6 +203,7 @@ fun MangaGridCard(
     downloadedCount: Int = 0,
     readProgressLabel: String? = null,
     lastReadSubtitle: String? = null,
+    readingStatus: com.example.data.local.ReadingStatus? = null,
     headers: Map<String, String> = emptyMap(),
     isAdult: Boolean = false,
     discreetMode: Boolean = false,
@@ -320,6 +321,16 @@ fun MangaGridCard(
                     )
                 }
 
+                // Discreet reading status badge (does not overlap unread/new badges at top-right)
+                if (readingStatus != null) {
+                    ReadingStatusBadge(
+                        status = readingStatus,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = if (isAdult) 38.dp else 6.dp, bottom = 6.dp)
+                    )
+                }
+
                 // Bottom-right Offline downloaded count badge
                 if (downloadedCount > 0) {
                     Surface(
@@ -394,6 +405,7 @@ fun MangaListRow(
     newChaptersCount: Int = 0,
     downloadedCount: Int = 0,
     readProgressLabel: String? = null,
+    readingStatus: com.example.data.local.ReadingStatus? = null,
     headers: Map<String, String> = emptyMap(),
     isAdult: Boolean = false,
     discreetMode: Boolean = false,
@@ -454,6 +466,9 @@ fun MangaListRow(
                     }
                     if (isAdult) {
                         AdultContentBadge()
+                    }
+                    if (readingStatus != null) {
+                        ReadingStatusBadge(status = readingStatus)
                     }
                     if (!readProgressLabel.isNullOrBlank()) {
                         Text(
