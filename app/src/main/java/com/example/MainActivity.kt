@@ -1,4 +1,4 @@
-﻿package com.example
+package com.example
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -321,7 +321,7 @@ private fun ZorakHqsAppRoot(
 
     val tabs = listOf(
         TopLevelTab(LibraryRoute, "Biblioteca", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
-        TopLevelTab(UpdatesRoute, "AtualizaÃ§Ãµes", Icons.Filled.History, Icons.Outlined.History, "nav_updates"),
+        TopLevelTab(UpdatesRoute, "Atualizações", Icons.Filled.History, Icons.Outlined.History, "nav_updates"),
         TopLevelTab(ExploreRoute, "Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore")
     )
 
@@ -402,7 +402,7 @@ private fun ZorakHqsAppRoot(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "CatÃ¡logos & ConfiguraÃ§Ãµes",
+                            text = "Catálogos & Configurações",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -535,7 +535,7 @@ private fun ZorakHqsAppRoot(
                     )
 
                     NavigationDrawerItem(
-                        label = { Text("Fontes DisponÃ­veis") },
+                        label = { Text("Fontes Disponíveis") },
                         selected = currentDest?.hasRoute<SourceManagerRoute>() == true,
                         onClick = {
                             scope.launch { drawerState.close() }
@@ -553,7 +553,7 @@ private fun ZorakHqsAppRoot(
                     )
 
                     NavigationDrawerItem(
-                        label = { Text("ConfiguraÃ§Ãµes") },
+                        label = { Text("Configurações") },
                         selected = currentDest?.hasRoute<SettingsRoute>() == true,
                         onClick = {
                             scope.launch { drawerState.close() }

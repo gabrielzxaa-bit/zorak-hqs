@@ -93,8 +93,6 @@ import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
     ALL("Todos"),
-    READING("Lendo"),
-    COMPLETED("Concluídos"),
     DOWNLOADED("Baixados")
 }
 
@@ -119,7 +117,8 @@ data class LibraryUiState(
     val settings: UserSettings = UserSettings(),
     val selectedStatus: ReadingStatus? = null,
     val statusCounts: Map<ReadingStatus, Int> = emptyMap(),
-    val totalLibraryCount: Int = 0
+    val totalLibraryCount: Int = 0,
+    val downloadedCount: Int = 0
 )
 
 class LibraryViewModel(private val container: AppContainer) : ViewModel() {
@@ -171,9 +170,6 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 val matchesStatus = statusFilter == null || manga.readingStatusEnum == statusFilter
                 val matchesFilter = when (state.selectedFilter) {
                     LibraryFilter.ALL -> true
-                    LibraryFilter.READING -> manga.lastReadAt > 0L && manga.unreadCount > 0
-                    LibraryFilter.COMPLETED -> manga.status.contains("Conclu", ignoreCase = true) ||
-                        (manga.totalChapters > 0 && manga.unreadCount == 0)
                     LibraryFilter.DOWNLOADED -> manga.downloadedCount > 0
                 }
                 val matchesSource = state.selectedSourceId == null || manga.sourceId == state.selectedSourceId
@@ -196,7 +192,8 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
             isImporting = importing,
             selectedStatus = statusFilter,
             statusCounts = statusCounts,
-            totalLibraryCount = state.mangas.size
+            totalLibraryCount = state.mangas.size,
+            downloadedCount = state.mangas.count { it.downloadedCount > 0 }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
@@ -215,12 +212,23 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
         selectedFilter.value = filter
     }
 
+    fun selectAll() {
+        selectedFilter.value = LibraryFilter.ALL
+        selectedStatus.value = null
+    }
+
+    fun toggleDownloaded() {
+        selectedStatus.value = null
+        selectedFilter.value = if (selectedFilter.value == LibraryFilter.DOWNLOADED) LibraryFilter.ALL else LibraryFilter.DOWNLOADED
+    }
+
     fun setSourceFilter(sourceId: String?) {
         selectedSourceId.value = if (selectedSourceId.value == sourceId) null else sourceId
     }
 
     fun setStatusFilter(status: ReadingStatus?) {
         selectedStatus.value = status
+        selectedFilter.value = LibraryFilter.ALL
     }
 
     fun setSort(sort: LibrarySort) {
@@ -357,6 +365,8 @@ fun LibraryScreen(
                                 "Biblioteca Pessoal"
                             },
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
@@ -493,48 +503,18 @@ fun LibraryScreen(
                 )
             }
 
-            // Filter & Source chips
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(LibraryFilter.entries) { filter ->
-                    FilterChip(
-                        selected = state.selectedFilter == filter,
-                        onClick = { viewModel.setFilter(filter) },
-                        label = { Text(filter.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        modifier = Modifier.testTag("library_filter_${filter.name.lowercase()}")
-                    )
-                }
-                items(state.availableSourceIds) { srcId ->
-                    FilterChip(
-                        selected = state.selectedSourceId == srcId,
-                        onClick = { viewModel.setSourceFilter(srcId) },
-                        label = { Text(viewModel.sourceLabel(srcId)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    )
-                }
-            }
-
-            // Reading status chips (30dp, compact)
+            // Linha unica de filtros: status + baixados + fontes (30dp, compacta)
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.testTag("library_status_row")
                 ) {
                     item(key = "status_all") {
                         LibraryStatusChip(
                             label = "Todos (${state.totalLibraryCount})",
-                            selected = state.selectedStatus == null,
-                            onClick = { viewModel.setStatusFilter(null) },
+                            selected = state.selectedStatus == null && state.selectedFilter == LibraryFilter.ALL,
+                            onClick = { viewModel.selectAll() },
                             modifier = Modifier.testTag("library_status_all")
                         )
                     }
@@ -544,6 +524,21 @@ fun LibraryScreen(
                             selected = state.selectedStatus == st,
                             onClick = { viewModel.setStatusFilter(if (state.selectedStatus == st) null else st) },
                             modifier = Modifier.testTag("library_status_${st.name.lowercase()}")
+                        )
+                    }
+                    item(key = "filter_downloaded") {
+                        LibraryStatusChip(
+                            label = "Baixados (${state.downloadedCount})",
+                            selected = state.selectedFilter == LibraryFilter.DOWNLOADED,
+                            onClick = { viewModel.toggleDownloaded() },
+                            modifier = Modifier.testTag("library_filter_downloaded")
+                        )
+                    }
+                    items(state.availableSourceIds, key = { "src_$it" }) { srcId ->
+                        LibraryStatusChip(
+                            label = viewModel.sourceLabel(srcId),
+                            selected = state.selectedSourceId == srcId,
+                            onClick = { viewModel.setSourceFilter(srcId) }
                         )
                     }
                 }

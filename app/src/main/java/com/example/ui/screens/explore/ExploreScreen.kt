@@ -1,4 +1,4 @@
-﻿package com.example.ui.screens.explore
+package com.example.ui.screens.explore
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -393,7 +393,7 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
                     cur.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        errorMessage = e.message ?: "Erro ao consultar catÃ¡logo.",
+                        errorMessage = e.message ?: "Erro ao consultar catálogo.",
                         webViewBypassUrl = webUrl
                     )
                 }
@@ -516,7 +516,7 @@ fun ExploreScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Segmented Switch: CatÃ¡logo vs Busca Global
+            // Segmented Switch: Catálogo vs Busca Global
             CompactModeSelector(
                 mode = state.mode,
                 onModeChange = viewModel::setMode,
@@ -551,8 +551,8 @@ fun ExploreScreen(
             if (state.activeSources.isEmpty()) {
                 EmptyStateBanner(
                     title = "Nenhuma fonte ativa",
-                    subtitle = "Ative uma ou mais fontes em Fontes DisponÃ­veis para explorar catÃ¡logos.",
-                    primaryActionLabel = "Abrir Fontes DisponÃ­veis",
+                    subtitle = "Ative uma ou mais fontes em Fontes Disponíveis para explorar catálogos.",
+                    primaryActionLabel = "Abrir Fontes Disponíveis",
                     onPrimaryAction = onOpenSourceManager
                 )
             } else if (state.mode == ExploreMode.CATALOG) {
@@ -644,7 +644,7 @@ fun ExploreScreen(
                             ) {
                                 CircularProgressIndicator(color = MaterialTheme.colorScheme.tertiary)
                                 Text(
-                                    text = "Carregando catÃ¡logo...",
+                                    text = "Carregando catálogo...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -758,7 +758,7 @@ fun ExploreScreen(
                     state.globalSections.isEmpty() -> {
                         EmptyStateBanner(
                             title = "Busca Global Multi-Fontes",
-                            subtitle = "Digite o tÃ­tulo de um mangÃ¡ acima e toque na lupa para pesquisar simultaneamente em todas as suas fontes ativas."
+                            subtitle = "Digite o título de um mangá acima e toque na lupa para pesquisar simultaneamente em todas as suas fontes ativas."
                         )
                     }
 
