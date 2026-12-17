@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "app": {
-    "versionCode": 10200,
-    "versionName": "1.2.0",
+    "versionCode": 10300,
+    "versionName": "1.3.0",
     "mandatory": false,
-    "changelog": "Melhorias de desempenho, correções e atualização de compatibilidade.",
-    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.2.0/zorak-hqs-v1.2.0.apk",
-    "sha256": "2ca9334f081b6e8a70a030330df911b161dbf1c79920a77a1ddae52d80848faf"
+    "changelog": "Novo icone da Zorak, tela de abertura animada de 5s, correcao de cortes no modo Webtoon e navegacao explicita no leitor",
+    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.3.0/zorak-hqs-v1.3.0.apk",
+    "sha256": "f7d7aaa4016c8dcf744cea0d6b20e168267dac75d5f3259b0fbafb89ead51251"
   },
   "sources": {
     "version": 1,
