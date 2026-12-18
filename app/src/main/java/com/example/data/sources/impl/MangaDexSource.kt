@@ -1,6 +1,7 @@
 package com.example.data.sources.impl
 
 import com.example.data.network.NetworkClient
+import com.example.data.sources.ExternalChapterException
 import com.example.data.sources.MangaSource
 import com.example.data.sources.CatalogGenres
 import com.example.data.sources.MangaDexFilterQuery
@@ -173,107 +174,173 @@ class MangaDexSource(
         )
     }
 
+    /** Capítulo bruto do feed, antes da seleção/deduplicação por número. */
+    internal data class FeedChapter(
+        val chapter: SourceChapter,
+        val numberKey: String,
+        val pages: Int,
+        val externalUrl: String?
+    ) {
+        val isReadable: Boolean get() = pages > 0 && externalUrl.isNullOrBlank()
+        val isExternalOnly: Boolean get() = !externalUrl.isNullOrBlank()
+    }
+
     override suspend fun getChapters(mangaUrl: String): List<SourceChapter> = withContext(Dispatchers.IO) {
         val mangaId = extractMangaId(mangaUrl)
         val preferred = preferredLanguageProvider()
         val langParams = buildFeedLangQuery(preferred)
-        val allChapters = mutableListOf<SourceChapter>()
+        val collected = mutableListOf<FeedChapter>()
         var offset = 0
-        val limit = 100
         var total = Int.MAX_VALUE
         var guard = 0
 
-        while (offset < total && guard < 4) {
+        // Paginação completa: a API limita `limit` a 500 e `offset + limit` a 10000.
+        while (offset < total && guard < MAX_FEED_REQUESTS && offset < FEED_MAX_WINDOW) {
             guard++
+            val limit = minOf(FEED_PAGE_LIMIT, FEED_MAX_WINDOW - offset)
+            if (limit <= 0) break
             val feedUrl = "$baseUrl/manga/$mangaId/feed?limit=$limit&offset=$offset" +
-                "$langParams&order[chapter]=desc&order[volume]=desc" +
+                "$langParams&order[chapter]=asc&order[volume]=asc" +
                 "${buildContentRatingQuery()}" +
-                "&includeExternalUrl=0&includeEmptyPages=0" +
+                "&includeExternalUrl=1&includeEmptyPages=1" +
                 "&includes[]=scanlation_group"
             val root = json.parseToJsonElement(networkClient.executeGet(feedUrl, headers)).jsonObject
             total = root["total"]?.jsonPrimitive?.intOrNull ?: 0
             val data = root["data"]?.jsonArray ?: break
             if (data.isEmpty()) break
-
-            data.forEach { el ->
-                val obj = el.jsonObject
-                val chapId = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                val attrs = obj["attributes"]?.jsonObject ?: return@forEach
-                val externalUrl = attrs["externalUrl"]?.jsonPrimitive?.contentOrNull
-                val pagesCount = attrs["pages"]?.jsonPrimitive?.intOrNull ?: 0
-                if (!externalUrl.isNullOrBlank() || pagesCount <= 0) return@forEach
-
-                val chapStr = attrs["chapter"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val volStr = attrs["volume"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val rawTitle = attrs["title"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-                val lang = attrs["translatedLanguage"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val publishAt = parseIsoDate(attrs["publishAt"]?.jsonPrimitive?.contentOrNull)
-                val relationships = obj["relationships"]?.jsonArray ?: JsonArray(emptyList())
-                val groupName = findRelationshipAttr(relationships, "scanlation_group", "name").orEmpty()
-
-                val formattedTitle = buildString {
-                    if (volStr.isNotBlank()) append("Vol. $volStr ")
-                    if (chapStr.isNotBlank()) append("Cap. $chapStr") else append("One-Shot")
-                    if (rawTitle.isNotBlank()) append(" — $rawTitle")
-                }
-
-                allChapters.add(
-                    SourceChapter(
-                        sourceId = id,
-                        url = chapId,
-                        title = formattedTitle,
-                        chapterNumber = chapStr.toFloatOrNull() ?: 0f,
-                        scanlator = listOfNotNull(
-                            groupName.takeIf { it.isNotBlank() },
-                            lang.uppercase(Locale.ROOT).takeIf { it.isNotBlank() }
-                        ).joinToString(" • "),
-                        language = lang,
-                        uploadedAt = publishAt
-                    )
-                )
-            }
-            offset += limit
+            data.forEach { el -> parseFeedChapter(el)?.let { collected.add(it) } }
+            offset += data.size
         }
 
-        // Prioritize preferred language (pt-br first, then en) when sorting same chapter number
-        allChapters.sortedWith(
+        selectReadableChapters(collected).sortedWith(
             compareByDescending<SourceChapter> { it.chapterNumber }
                 .thenBy { if (it.language.equals(preferred, ignoreCase = true)) 0 else 1 }
                 .thenByDescending { it.uploadedAt }
         )
     }
 
+    internal fun parseFeedChapter(el: kotlinx.serialization.json.JsonElement): FeedChapter? {
+        val obj = el as? JsonObject ?: return null
+        val chapId = obj["id"]?.jsonPrimitive?.contentOrNull ?: return null
+        val attrs = obj["attributes"]?.jsonObject ?: return null
+        val externalUrl = attrs["externalUrl"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+        val pagesCount = attrs["pages"]?.jsonPrimitive?.intOrNull ?: 0
+
+        val chapStr = attrs["chapter"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val volStr = attrs["volume"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val rawTitle = attrs["title"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val lang = attrs["translatedLanguage"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val publishAt = parseIsoDate(attrs["publishAt"]?.jsonPrimitive?.contentOrNull)
+        val relationships = obj["relationships"]?.jsonArray ?: JsonArray(emptyList())
+        val groupName = findRelationshipAttr(relationships, "scanlation_group", "name").orEmpty()
+
+        val external = externalUrl != null
+        val formattedTitle = buildString {
+            if (volStr.isNotBlank()) append("Vol. $volStr ")
+            if (chapStr.isNotBlank()) append("Cap. $chapStr") else append("One-Shot")
+            if (rawTitle.isNotBlank()) append(" — $rawTitle")
+            if (external) append(" (externo)")
+        }
+        // Capítulo "0"/prólogo é válido: só cai para 0 quando o número é ausente/ilegível.
+        val number = chapStr.toFloatOrNull() ?: 0f
+        val key = if (chapStr.isBlank()) "oneshot:$chapId" else "$number"
+
+        return FeedChapter(
+            chapter = SourceChapter(
+                sourceId = id,
+                url = chapId,
+                title = formattedTitle,
+                chapterNumber = number,
+                scanlator = listOfNotNull(
+                    groupName.takeIf { it.isNotBlank() },
+                    lang.uppercase(Locale.ROOT).takeIf { it.isNotBlank() }
+                ).joinToString(" • "),
+                language = lang,
+                uploadedAt = publishAt
+            ),
+            numberKey = key,
+            pages = pagesCount,
+            externalUrl = externalUrl
+        )
+    }
+
+    /**
+     * Por número de capítulo: mantém somente versões legíveis (`pages > 0` e sem `externalUrl`)
+     * quando existirem; se só houver links externos, mantém-nos (sinalizados no título e
+     * tratados no leitor); entradas vazias (`pages == 0` sem link) são descartadas.
+     */
+    internal fun selectReadableChapters(all: List<FeedChapter>): List<SourceChapter> {
+        val result = mutableListOf<SourceChapter>()
+        all.groupBy { it.numberKey }.values.forEach { group ->
+            val readable = group.filter { it.isReadable }
+            when {
+                readable.isNotEmpty() -> readable.forEach { result.add(it.chapter) }
+                else -> group.filter { it.isExternalOnly }.distinctBy { it.externalUrl }
+                    .forEach { result.add(it.chapter) }
+            }
+        }
+        return result
+    }
+
     override suspend fun getPageUrls(chapterUrl: String): List<SourcePage> = withContext(Dispatchers.IO) {
         val chapterId = extractChapterId(chapterUrl)
+        // Sem cache: as URLs do At-Home expiram; cada chamada (incl. "Tentar novamente") refaz o fetch.
         val atHomeUrl = "$baseUrl/at-home/server/$chapterId"
-        val root = json.parseToJsonElement(networkClient.executeGet(atHomeUrl, headers)).jsonObject
+        val root = try {
+            json.parseToJsonElement(networkClient.executeGet(atHomeUrl, headers)).jsonObject
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            throwIfExternalChapter(chapterId)
+            throw e
+        }
         val serverBase = root["baseUrl"]?.jsonPrimitive?.contentOrNull?.trimEnd('/')
             ?: throw IllegalStateException("Servidor de páginas indisponível no MangaDex.")
         val chapterObj = root["chapter"]?.jsonObject
             ?: throw IllegalStateException("Dados do capítulo ausentes no MangaDex.")
         val hash = chapterObj["hash"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-        if (hash.isBlank()) return@withContext emptyList()
         val dataFiles = chapterObj["data"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }.orEmpty()
         val dataSaverFiles = chapterObj["dataSaver"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) }.orEmpty()
-
-        val (qualityPath, files) = if (dataFiles.isNotEmpty()) {
-            "data" to dataFiles
-        } else {
-            "data-saver" to dataSaverFiles
+        if (hash.isBlank() || (dataFiles.isEmpty() && dataSaverFiles.isEmpty())) {
+            throwIfExternalChapter(chapterId)
+            return@withContext emptyList()
         }
-        if (files.isEmpty()) return@withContext emptyList()
 
         val pageHeaders = mapOf(
             "Referer" to "https://mangadex.org/",
             "User-Agent" to API_USER_AGENT
         )
-        files.mapIndexed { idx, fileName ->
+        val primary = if (dataFiles.isNotEmpty()) "data" to dataFiles else "data-saver" to dataSaverFiles
+        val count = primary.second.size
+        (0 until count).map { idx ->
+            val fileName = primary.second[idx]
+            val fallbacks = if (primary.first == "data") {
+                dataSaverFiles.getOrNull(idx)?.let { listOf("$serverBase/data-saver/$hash/$it") }.orEmpty()
+            } else emptyList()
             SourcePage(
                 index = idx,
-                imageUrl = "$serverBase/$qualityPath/$hash/$fileName",
-                headers = pageHeaders
+                imageUrl = "$serverBase/${primary.first}/$hash/$fileName",
+                headers = pageHeaders,
+                fallbackImageUrls = fallbacks
             )
         }
+    }
+
+    /** Se o capítulo só existe como link externo, sinaliza com [ExternalChapterException]. */
+    private fun throwIfExternalChapter(chapterId: String) {
+        val external = try {
+            val root = json.parseToJsonElement(
+                networkClient.executeGet("$baseUrl/chapter/$chapterId", headers)
+            ).jsonObject
+            val attrs = root["data"]?.jsonObject?.get("attributes") as? JsonObject
+            val url = attrs?.get("externalUrl")?.jsonPrimitive?.contentOrNull?.trim()
+            url?.takeIf { it.isNotBlank() }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            null
+        }
+        if (external != null) throw ExternalChapterException(external)
     }
 
     private fun parseMangaListResponse(body: String, offset: Int): SourcePageResult {
@@ -423,6 +490,9 @@ class MangaDexSource(
         const val DEFAULT_BASE_URL = "https://api.mangadex.org"
         const val API_USER_AGENT = "ZorakHQs/1.0 (Android; MangaDex-API-Client)"
         private const val PAGE_SIZE = 24
+        internal const val FEED_PAGE_LIMIT = 500
+        internal const val FEED_MAX_WINDOW = 10_000
+        private const val MAX_FEED_REQUESTS = 40
         private const val TAG_RETRY_MS = 5 * 60 * 1000L
     }
 }

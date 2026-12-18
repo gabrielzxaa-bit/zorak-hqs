@@ -354,12 +354,36 @@ class JsonConfigSource(
     override fun parsePageUrls(document: Document, chapterUrl: String): List<SourcePage> {
         if (sel.pageImage.isBlank()) return emptyList()
         val imgs = document.select(sel.pageImage)
+        val pageHeaders = pageHeadersFor(chapterUrl)
         return imgs.mapNotNull { img ->
-            val imgUrl = extractImageUrl(img, sel.pageImageAttr, preferHighestSrcset = true)
+            val imgUrl = extractImageUrl(
+                img,
+                sel.pageImageAttr,
+                preferHighestSrcset = true,
+                resolveBase = chapterUrl
+            )
             if (imgUrl.isBlank()) null else imgUrl
         }.distinct().mapIndexed { index, url ->
-            SourcePage(index = index, imageUrl = url, headers = headers)
+            SourcePage(index = index, imageUrl = url, headers = pageHeaders)
         }
+    }
+
+    /** Referer das páginas: URL do capítulo (mesma origem da fonte), salvo override explícito na definição. */
+    internal fun pageHeadersFor(chapterUrl: String): Map<String, String> {
+        val refererOverride = definition.headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+        return if (refererOverride != null || !(chapterUrl.startsWith("http://") || chapterUrl.startsWith("https://"))) {
+            headers
+        } else {
+            headers + ("Referer" to chapterUrl)
+        }
+    }
+
+    override fun fetchAlternateChapterDocument(mangaUrl: String): Document? {
+        if (definition.preset != SourcePreset.MADARA_WP) return null
+        val ajaxUrl = mangaUrl.trimEnd('/') + "/ajax/chapters/"
+        val html = networkClient.executePostEmpty(ajaxUrl, headers)
+        if (html.isBlank()) return null
+        return org.jsoup.Jsoup.parse(html, mangaUrl)
     }
 
     private suspend fun fetchJsonCatalog(url: String): SourcePageResult = withContext(Dispatchers.IO) {
@@ -469,7 +493,7 @@ class JsonConfigSource(
                 language = language,
                 uploadedAt = parseChapterDate(dateRaw)
             )
-        }
+        }.distinctBy { it.url }
     }
 
     private suspend fun fetchJsonPages(url: String): List<SourcePage> = withContext(Dispatchers.IO) {
@@ -492,9 +516,11 @@ class JsonConfigSource(
                         ?: (el["imageUrl"] as? JsonPrimitive)?.contentOrNull
                 }
                 else -> null
-            }?.trim()?.takeIf { it.isNotBlank() }?.let { resolveUrl(it) }
+            }?.trim()?.takeIf { it.isNotBlank() && !PageUrlUtils.isPlaceholder(it) }
+                ?.let { resolveUrl(it, url) }
+                ?.takeIf { it.isNotBlank() }
         }.distinct().mapIndexed { idx, imgUrl ->
-            SourcePage(index = idx, imageUrl = imgUrl, headers = headers)
+            SourcePage(index = idx, imageUrl = imgUrl, headers = pageHeadersFor(url))
         }
     }
 

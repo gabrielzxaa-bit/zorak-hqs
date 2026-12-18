@@ -326,9 +326,23 @@ class PageImageProcessor(
                 val file = File(page.imageUrl)
                 if (file.exists()) file.readBytes() else null
             } else {
-                networkClient.executeRaw(page.imageUrl, page.headers).use { response ->
-                    response.body?.bytes()
+                var downloaded: ByteArray? = null
+                var lastError: Exception? = null
+                // URL principal e, se falhar, alternativas (ex.: MangaDex data-saver).
+                for (candidate in listOf(page.imageUrl) + page.fallbackImageUrls) {
+                    try {
+                        downloaded = networkClient.executeRaw(candidate, page.headers).use { response ->
+                            response.body?.bytes()
+                        }
+                        if (downloaded != null && downloaded.isNotEmpty()) break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
                 }
+                if (downloaded == null && lastError != null) throw lastError
+                downloaded
             }
             if (bytes != null && !page.isLocalFile && bytes.size <= MAX_CACHED_RAW_BYTES) {
                 rawBytesCache.put(page.imageUrl, bytes)

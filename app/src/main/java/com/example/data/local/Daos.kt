@@ -324,6 +324,9 @@ interface SourceConfigDao {
 
     @Query("DELETE FROM source_configs WHERE id = :id AND isNative = 0")
     suspend fun deleteCustomSource(id: String)
+
+    @Query("DELETE FROM source_configs WHERE id = :id AND isNative = 1")
+    suspend fun deleteNativeSource(id: String)
 }
 
 @Dao

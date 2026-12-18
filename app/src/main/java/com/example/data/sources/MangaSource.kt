@@ -48,8 +48,25 @@ data class SourcePage(
     val index: Int,
     val imageUrl: String,
     val headers: Map<String, String> = emptyMap(),
-    val isLocalFile: Boolean = false
+    val isLocalFile: Boolean = false,
+    /** URLs alternativas (ex.: MangaDex data-saver) tentadas quando [imageUrl] falha. */
+    val fallbackImageUrls: List<String> = emptyList()
 )
+
+/** A fonte da obra foi removida/descontinuada (ex.: MangaFire); dados locais permanecem intactos. */
+class SourceRemovedException(
+    val sourceId: String,
+    message: String = "A fonte desta obra foi removida ou descontinuada. Você ainda pode ler capítulos baixados, migrar para outra fonte ou excluí-la da biblioteca."
+) : java.io.IOException(message)
+
+/**
+ * Capítulo que existe somente como link externo (ex.: MangaDex `externalUrl`); não há páginas
+ * hospedadas para o leitor.
+ */
+class ExternalChapterException(
+    val externalUrl: String,
+    message: String = "Este capítulo está disponível apenas em um site externo. Toque em abrir no navegador para lê-lo."
+) : java.io.IOException(message)
 
 data class SourcePageResult(
     val items: List<SourceManga>,

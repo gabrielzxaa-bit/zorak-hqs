@@ -132,6 +132,7 @@ import com.example.data.local.ReadingDirection
 import com.example.data.local.UserSettings
 import com.example.data.network.HttpStatusException
 import com.example.data.ranking.RankingSyncManager
+import com.example.data.sources.ExternalChapterException
 import com.example.data.sources.SourcePage
 import com.example.ui.components.SourceErrorCard
 import com.example.ui.theme.ReaderBackgroundDark
@@ -331,9 +332,10 @@ class ReaderViewModel(
                 }
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                val webUrl = (err as? HttpStatusException)
-                    ?.takeIf { it.requiresWebViewBypass }
-                    ?.requestUrl
+                val webUrl = (err as? ExternalChapterException)?.externalUrl
+                    ?: (err as? HttpStatusException)
+                        ?.takeIf { it.requiresWebViewBypass }
+                        ?.requestUrl
                     ?: chapter?.let { container.sourceRegistry.getSourceById(it.sourceId)?.baseUrl }
                 _uiState.update {
                     it.copy(
@@ -344,6 +346,15 @@ class ReaderViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * "Tentar novamente" do capítulo: descarta caches de bitmap/bytes em memória e refaz o fetch
+     * real das URLs de páginas na fonte (URLs temporárias, como as do MangaDex At-Home, expiram).
+     */
+    fun retryChapter(chapterId: String) {
+        pageProcessor.clearMemoryCache()
+        loadChapter(chapterId, 0)
     }
 
     fun onWidePageDetected(imageUrl: String) {
@@ -1118,7 +1129,7 @@ fun ReaderScreen(
                 ) {
                     SourceErrorCard(
                         message = state.errorMessage!!,
-                        onRetry = { state.currentChapter?.id?.let { viewModel.loadChapter(it, 0) } },
+                        onRetry = { state.currentChapter?.id?.let { viewModel.retryChapter(it) } },
                         webViewUrl = state.webViewBypassUrl,
                         onOpenWebView = { url ->
                             onOpenWebViewResolver(url, state.manga?.title ?: "Resolver Cloudflare")
@@ -2040,7 +2051,13 @@ internal fun buildHighQualityPageImageRequest(
     sourcePage: SourcePage,
     retryNonce: Int = 0
 ): ImageRequest {
-    val data: Any = if (sourcePage.isLocalFile) File(sourcePage.imageUrl) else sourcePage.imageUrl
+    // A cada "Tentar novamente" alterna para a próxima URL alternativa (ex.: MangaDex data-saver).
+    val candidates = listOf(sourcePage.imageUrl) + sourcePage.fallbackImageUrls
+    val data: Any = if (sourcePage.isLocalFile) {
+        File(sourcePage.imageUrl)
+    } else {
+        candidates[retryNonce.coerceAtLeast(0) % candidates.size]
+    }
     return ImageRequest.Builder(context)
         .data(data)
         .apply { sourcePage.headers.forEach { (k, v) -> addHeader(k, v) } }

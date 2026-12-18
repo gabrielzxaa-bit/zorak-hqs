@@ -20,6 +20,7 @@ import com.example.data.local.TomoBirdDatabase
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceManga
 import com.example.data.sources.SourcePage
+import com.example.data.sources.SourceRemovedException
 import com.example.data.sources.SourcePageResult
 import com.example.data.sources.SourceRegistry
 import com.example.util.AdultContentFilter
@@ -241,7 +242,7 @@ class MangaRepository(
                 return@withContext Result.success(0)
             }
             val source = sourceRegistry.getSourceById(current.sourceId)
-                ?: return@withContext Result.failure(IllegalStateException("Fonte '${current.sourceId}' inativa ou removida."))
+                ?: return@withContext Result.failure(SourceRemovedException(current.sourceId))
 
             val details = source.getMangaDetails(current.url)
             val fetchedChapters = source.getChapters(current.url)
@@ -319,6 +320,8 @@ class MangaRepository(
             val effectiveAllowAdult = allowAdultContent ?: isAdultAllowedNow()
             val library = db.mangaDao().getLibraryList()
                 .filter { !it.isLocal && ReadingStatusRules.shouldCheckForUpdates(it.readingStatusEnum) && (effectiveAllowAdult || !it.isAdult) }
+                // Obras de fontes removidas (ex.: MangaFire) são ignoradas silenciosamente.
+                .filter { sourceRegistry.getSourceById(it.sourceId) != null }
             var totalNew = 0
             var failedCount = 0
             var containsAdultUpdates = false
@@ -605,7 +608,7 @@ class MangaRepository(
             }
 
             val source = sourceRegistry.getSourceById(chapter.sourceId)
-                ?: return@withContext Result.failure(IllegalStateException("Fonte '${chapter.sourceId}' não encontrada."))
+                ?: return@withContext Result.failure(SourceRemovedException(chapter.sourceId))
             val defaultHeaders = source.headers
             val pages = source.getPageUrls(chapter.url).map { page ->
                 if (page.isLocalFile || defaultHeaders.isEmpty()) {

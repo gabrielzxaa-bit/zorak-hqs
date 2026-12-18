@@ -7,7 +7,6 @@ import com.example.data.sources.JsonConfigSource
 import com.example.data.sources.MangaSource
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceDefinition
-import com.example.data.sources.impl.MangaFireSource
 import com.example.data.sources.impl.NexusToonsSource
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -18,7 +17,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Real live integration tests for all SITES.md sources (MangaLivre, NexusToons, MangaFire).
+ * Real live integration tests for all SITES.md sources (MangaLivre, NexusToons).
  * Skipped automatically during offline/sandboxed runs unless -DrunLiveSourceTests=true is passed.
  */
 class SitesLiveIntegrationTest {
@@ -136,19 +135,4 @@ class SitesLiveIntegrationTest {
         )
     }
 
-    @Test
-    fun `mangaFire live integration proves search, chapters and HTTP 200 page image`() = runBlocking {
-        assumeLiveTestsEnabled()
-        val networkClient = createLiveNetworkClient()
-        val source = MangaFireSource(
-            networkClient = networkClient,
-            preferredLanguageProvider = { "pt-br" }
-        )
-
-        verifySourceEndToEnd(
-            source = source,
-            networkClient = networkClient,
-            searchQuery = "solo"
-        )
-    }
 }

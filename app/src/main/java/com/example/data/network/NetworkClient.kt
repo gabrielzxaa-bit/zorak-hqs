@@ -6,6 +6,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
@@ -91,6 +92,25 @@ class NetworkClient(
         }
         val request = buildRequest(url, headers)
         okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw HttpStatusException(response.code, url, formatHttpError(response.code))
+            }
+            return response.body?.string().orEmpty()
+        }
+    }
+
+    /** POST sem corpo (usado pelo endpoint AJAX de capítulos do Madara). */
+    fun executePostEmpty(url: String, headers: Map<String, String> = emptyMap()): String {
+        if (!allowLocalhostForTesting) {
+            validateExternalHttpUrl(url)
+        }
+        val builder = Request.Builder().url(url)
+            .post(ByteArray(0).toRequestBody(null))
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) builder.header(k, v)
+        }
+        builder.header("X-Requested-With", "XMLHttpRequest")
+        okHttpClient.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw HttpStatusException(response.code, url, formatHttpError(response.code))
             }

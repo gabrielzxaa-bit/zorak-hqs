@@ -172,9 +172,11 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 val requestedFromDrawer = container.selectedExploreSourceId.value
                 val currentSelected = _uiState.value.selectedSourceId
-                val nextSelected = active.firstOrNull { it.config.id == requestedFromDrawer }?.config?.id
-                    ?: active.firstOrNull { it.config.id == currentSelected }?.config?.id
-                    ?: active.firstOrNull()?.config?.id
+                // Fonte salva/escolhida que não existe mais (ex.: mangafire) cai na primeira ativa.
+                val nextSelected = com.example.data.sources.SourceRegistry.resolveSelectedSourceId(
+                    candidates = listOf(requestedFromDrawer, currentSelected),
+                    activeIds = active.map { it.config.id }
+                )
 
                 val sourceChanged = nextSelected != null && nextSelected != currentSelected
                 val shouldAutoLoad = (sourceChanged || _uiState.value.catalogItems.isEmpty()) &&
@@ -236,6 +238,7 @@ class ExploreViewModel(private val container: AppContainer) : ViewModel() {
 
     fun selectSource(sourceId: String, forceCatalogMode: Boolean = false) {
         val current = _uiState.value
+        if (current.activeSources.isNotEmpty() && current.activeSources.none { it.config.id == sourceId }) return
         val alreadyOnTarget = current.selectedSourceId == sourceId &&
             (!forceCatalogMode || current.mode == ExploreMode.CATALOG) &&
             current.catalogItems.isNotEmpty()

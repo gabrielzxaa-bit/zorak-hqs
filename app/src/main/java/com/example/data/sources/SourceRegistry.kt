@@ -5,7 +5,6 @@ import com.example.data.local.SourceConfigDao
 import com.example.data.local.SourceConfigEntity
 import com.example.data.network.NetworkClient
 import com.example.data.sources.impl.MangaDexSource
-import com.example.data.sources.impl.MangaFireSource
 import com.example.data.sources.impl.NexusToonsSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +44,7 @@ class SourceRegistry(
             preferredLanguageProvider = preferredLanguageProvider,
             allowAdultContentProvider = allowAdultContentProvider
         ),
-        NexusToonsSource.SOURCE_ID to NexusToonsSource(networkClient),
-        MangaFireSource.SOURCE_ID to MangaFireSource(networkClient, preferredLanguageProvider)
+        NexusToonsSource.SOURCE_ID to NexusToonsSource(networkClient)
     )
 
     private val _registeredSources = MutableStateFlow<List<RegisteredSource>>(emptyList())
@@ -55,6 +53,12 @@ class SourceRegistry(
     val sourceConfigsFlow: Flow<List<SourceConfigEntity>> = sourceConfigDao.observeAllSources()
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
+        // Retrocompatibilidade: fontes nativas descontinuadas (ex.: MangaFire) deixam de aparecer
+        // no catálogo, mas mangas/capítulos/downloads antigos no Room permanecem intactos.
+        sourceConfigDao.getAllSources()
+            .filter { it.isNative && !nativeSources.containsKey(it.id) }
+            .forEach { sourceConfigDao.deleteNativeSource(it.id) }
+
         val existing = sourceConfigDao.getAllSources().associateBy { it.id }
 
         // Ensure native sources exist in Room
@@ -112,6 +116,10 @@ class SourceRegistry(
         return _registeredSources.value.firstOrNull { it.config.id == sourceId }?.source
             ?: nativeSources[sourceId]
     }
+
+    /** `true` se a fonte existe no registro (nativa ou JSON carregada) ou é o armazenamento local. */
+    fun isSourceAvailable(sourceId: String): Boolean =
+        sourceId == LOCAL_SOURCE_ID || getSourceById(sourceId) != null
 
     fun getSourceName(sourceId: String): String {
         if (sourceId == LOCAL_SOURCE_ID) return "Local (Offline)"
@@ -357,5 +365,12 @@ class SourceRegistry(
 
     companion object {
         const val LOCAL_SOURCE_ID = "local_storage"
+
+        /**
+         * Primeiro candidato (preferência salva, escolha atual...) que ainda esteja ativo; caso
+         * contrário, a primeira fonte ativa. Ex.: `mangafire` salvo -> fonte padrão atual.
+         */
+        fun resolveSelectedSourceId(candidates: List<String?>, activeIds: List<String>): String? =
+            candidates.firstOrNull { it != null && it in activeIds } ?: activeIds.firstOrNull()
     }
 }

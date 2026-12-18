@@ -1,0 +1,69 @@
+warning: in the working copy of 'app/src/main/java/com/example/data/sources/JsonConfigSource.kt', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/app/src/main/java/com/example/data/sources/JsonConfigSource.kt b/app/src/main/java/com/example/data/sources/JsonConfigSource.kt[m
+[1mindex 6dfb49b..bcc45d7 100644[m
+[1m--- a/app/src/main/java/com/example/data/sources/JsonConfigSource.kt[m
+[1m+++ b/app/src/main/java/com/example/data/sources/JsonConfigSource.kt[m
+[36m@@ -354,14 +354,38 @@[m [mclass JsonConfigSource([m
+     override fun parsePageUrls(document: Document, chapterUrl: String): List<SourcePage> {[m
+         if (sel.pageImage.isBlank()) return emptyList()[m
+         val imgs = document.select(sel.pageImage)[m
+[32m+[m[32m        val pageHeaders = pageHeadersFor(chapterUrl)[m
+         return imgs.mapNotNull { img ->[m
+[31m-            val imgUrl = extractImageUrl(img, sel.pageImageAttr, preferHighestSrcset = true)[m
+[32m+[m[32m            val imgUrl = extractImageUrl([m
+[32m+[m[32m                img,[m
+[32m+[m[32m                sel.pageImageAttr,[m
+[32m+[m[32m                preferHighestSrcset = true,[m
+[32m+[m[32m                resolveBase = chapterUrl[m
+[32m+[m[32m            )[m
+             if (imgUrl.isBlank()) null else imgUrl[m
+         }.distinct().mapIndexed { index, url ->[m
+[31m-            SourcePage(index = index, imageUrl = url, headers = headers)[m
+[32m+[m[32m            SourcePage(index = index, imageUrl = url, headers = pageHeaders)[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    /** Referer das páginas: URL do capítulo (mesma origem da fonte), salvo override explícito na definição. */[m
+[32m+[m[32m    internal fun pageHeadersFor(chapterUrl: String): Map<String, String> {[m
+[32m+[m[32m        val refererOverride = definition.headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }[m
+[32m+[m[32m        return if (refererOverride != null || !(chapterUrl.startsWith("http://") || chapterUrl.startsWith("https://"))) {[m
+[32m+[m[32m            headers[m
+[32m+[m[32m        } else {[m
+[32m+[m[32m            headers + ("Referer" to chapterUrl)[m
+         }[m
+     }[m
+ [m
+[32m+[m[32m    override fun fetchAlternateChapterDocument(mangaUrl: String): Document? {[m
+[32m+[m[32m        if (definition.preset != SourcePreset.MADARA_WP) return null[m
+[32m+[m[32m        val ajaxUrl = mangaUrl.trimEnd('/') + "/ajax/chapters/"[m
+[32m+[m[32m        val html = networkClient.executePostEmpty(ajaxUrl, headers)[m
+[32m+[m[32m        if (html.isBlank()) return null[m
+[32m+[m[32m        return org.jsoup.Jsoup.parse(html, mangaUrl)[m
+[32m+[m[32m    }[m
+[32m+[m
+     private suspend fun fetchJsonCatalog(url: String): SourcePageResult = withContext(Dispatchers.IO) {[m
+         val body = networkClient.executeGet(url, headers)[m
+         val root = jsonParser.parseToJsonElement(body)[m
+[36m@@ -469,7 +493,7 @@[m [mclass JsonConfigSource([m
+                 language = language,[m
+                 uploadedAt = parseChapterDate(dateRaw)[m
+             )[m
+[31m-        }[m
+[32m+[m[32m        }.distinctBy { it.url }[m
+     }[m
+ [m
+     private suspend fun fetchJsonPages(url: String): List<SourcePage> = withContext(Dispatchers.IO) {[m
+[36m@@ -492,9 +516,11 @@[m [mclass JsonConfigSource([m
+                         ?: (el["imageUrl"] as? JsonPrimitive)?.contentOrNull[m
+                 }[m
+                 else -> null[m
+[31m-            }?.trim()?.takeIf { it.isNotBlank() }?.let { resolveUrl(it) }[m
+[32m+[m[32m            }?.trim()?.takeIf { it.isNotBlank() && !PageUrlUtils.isPlaceholder(it) }[m
+[32m+[m[32m                ?.let { resolveUrl(it, url) }[m
+[32m+[m[32m                ?.takeIf { it.isNotBlank() }[m
+         }.distinct().mapIndexed { idx, imgUrl ->[m
+[31m-            SourcePage(index = idx, imageUrl = imgUrl, headers = headers)[m
+[32m+[m[32m            SourcePage(index = idx, imageUrl = imgUrl, headers = pageHeadersFor(url))[m
+         }[m
+     }[m
+ [m

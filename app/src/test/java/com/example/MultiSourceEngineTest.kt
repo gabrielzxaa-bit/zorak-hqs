@@ -18,7 +18,6 @@ import com.example.data.sources.SourcePreset
 import com.example.data.sources.SourceRegistry
 import com.example.data.sources.SourceSelectors
 import com.example.data.sources.impl.MangaDexSource
-import com.example.data.sources.impl.MangaFireSource
 import com.example.data.sources.impl.NexusToonsSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +30,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -150,7 +150,7 @@ class MultiSourceEngineTest {
             assertEquals("$base/pages/179/01.jpg", pages[0].imageUrl)
             assertEquals("https://cdn.example.org/pages/179/02.webp", pages[1].imageUrl)
             assertEquals("https://img.example.org/pages/179/03.png", pages[2].imageUrl)
-            assertEquals("$base/", pages[0].headers["Referer"])
+            assertEquals(chapters[0].url, pages[0].headers["Referer"])
         } finally {
             server.shutdown()
         }
@@ -508,11 +508,14 @@ class MultiSourceEngineTest {
             assertEquals(listOf("Adventure"), details.genres)
 
             val chapters = source.getChapters("m-123")
-            assertEquals(2, chapters.size) // external/0-page chapter filtered out
-            assertEquals("ch-pt", chapters[0].url) // pt-br prioritized over en for same chapter number
-            assertEquals("ch-en", chapters[1].url)
-            assertTrue(recordedPaths.last().contains("includeExternalUrl=0"))
-            assertTrue(recordedPaths.last().contains("includeEmptyPages=0"))
+            // Capítulo 11 existe somente como link externo: permanece, sinalizado no título.
+            assertEquals(3, chapters.size)
+            assertEquals("ch-ext", chapters[0].url)
+            assertTrue(chapters[0].title.contains("(externo)"))
+            assertEquals("ch-pt", chapters[1].url) // pt-br prioritized over en for same chapter number
+            assertEquals("ch-en", chapters[2].url)
+            assertTrue(recordedPaths.last().contains("includeExternalUrl=1"))
+            assertTrue(recordedPaths.last().contains("includeEmptyPages=1"))
 
             val pages = source.getPageUrls("ch-pt")
             assertEquals(2, pages.size)
@@ -536,13 +539,13 @@ class MultiSourceEngineTest {
 
         registry.initialize()
 
-        // Native sources (MangaDex, NexusToons, MangaFire) + bundled mangalivre.json + template must be registered
+        // Native sources (MangaDex, NexusToons) + bundled mangalivre.json + template must be registered
         assertNotNull(registry.getSourceById(MangaDexSource.SOURCE_ID))
         assertNotNull(registry.getSourceById(NexusToonsSource.SOURCE_ID))
-        assertNotNull(registry.getSourceById(MangaFireSource.SOURCE_ID))
+        assertNull(registry.getSourceById("mangafire"))
         assertNotNull(registry.getSourceById("mangalivre"))
         assertNotNull(registry.getSourceById("template_madara_example"))
-        assertEquals(4, registry.getActiveSources().size) // template is disabled by default
+        assertEquals(3, registry.getActiveSources().size) // template is disabled by default
 
         // Enabling custom source must sync both Room column and definitionJson
         registry.setSourceEnabled("template_madara_example", true)
@@ -713,6 +716,10 @@ class MultiSourceEngineTest {
 
         override suspend fun deleteCustomSource(id: String) {
             items.value = items.value.filterNot { it.id == id && !it.isNative }
+        }
+
+        override suspend fun deleteNativeSource(id: String) {
+            items.value = items.value.filterNot { it.id == id && it.isNative }
         }
     }
 }

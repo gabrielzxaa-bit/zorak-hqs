@@ -1,14 +1,13 @@
-# Fontes de Mangás / HQs — Zorak HQs
+﻿# Fontes de MangÃ¡s / HQs â€” Zorak HQs
 
-Cole abaixo as URLs dos sites para inspeção via `/browser` e integração no app.
-Para manutenção futura, altere `[ok]` para `[atualizar]` se algum site trocar de domínio ou layout.
+Cole abaixo as URLs dos sites para inspeÃ§Ã£o via `/browser` e integraÃ§Ã£o no app.
+Para manutenÃ§Ã£o futura, altere `[ok]` para `[atualizar]` se algum site trocar de domÃ­nio ou layout.
 
 ## Lista de Sites
-- [ok] https://nexustoons.com/ | Idioma: pt-br | Integração: plugin Kotlin `NexusToonsSource` (`nexustoons`, API `/api/mangas`, `/api/manga/{slug}`, `/api/chapter/{id}` com decodificador OrionCrypto)
-- [ok] https://mangalivre.to/ | Idioma: pt-br | Integração: JSON declarativo `app/src/main/assets/sources/mangalivre.json` + `sources.json` (`MADARA_WP` SSR com `.listing-chapters-wrap .chapter-box`)
-- [ok] https://mangafire.to/ | Idioma: pt-br | Integração: plugin Kotlin `MangaFireSource` (`mangafire`, API `/api/titles`, `/api/titles/{hid}/chapters`, `/api/chapters/{id}` com assinatura `vrf`)
+- [ok] https://nexustoons.com/ | Idioma: pt-br | IntegraÃ§Ã£o: plugin Kotlin `NexusToonsSource` (`nexustoons`, API `/api/mangas`, `/api/manga/{slug}`, `/api/chapter/{id}` com decodificador OrionCrypto)
+- [ok] https://mangalivre.to/ | Idioma: pt-br | IntegraÃ§Ã£o: JSON declarativo `app/src/main/assets/sources/mangalivre.json` + `sources.json` (`MADARA_WP` SSR com `.listing-chapters-wrap .chapter-box`)
 
 ## Regras para o Agente
-- Priorize arquivos declarativos JSON em `app/src/main/assets/sources/{id}.json` (compatíveis com `JsonConfigSource`) e espelhe-os também em `sources.json` na raiz para futuras atualizações OTA.
-- Use classe Kotlin isolada em `data/sources/impl/{Nome}Source.kt` apenas se o site exigir lógica JS/GraphQL/API incompatível com JSON.
-- Só altere o status para `[ok]` após validar HTTP 200 nas imagens de página via teste automatizado.
+- Priorize arquivos declarativos JSON em `app/src/main/assets/sources/{id}.json` (compatÃ­veis com `JsonConfigSource`) e espelhe-os tambÃ©m em `sources.json` na raiz para futuras atualizaÃ§Ãµes OTA.
+- Use classe Kotlin isolada em `data/sources/impl/{Nome}Source.kt` apenas se o site exigir lÃ³gica JS/GraphQL/API incompatÃ­vel com JSON.
+- SÃ³ altere o status para `[ok]` apÃ³s validar HTTP 200 nas imagens de pÃ¡gina via teste automatizado.
