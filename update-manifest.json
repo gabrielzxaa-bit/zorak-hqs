@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "app": {
-    "versionCode": 10401,
-    "versionName": "1.4.1",
-    "mandatory": true,
-    "changelog": "Unificacao da linha de filtros na biblioteca e correcao de acentuacao UTF-8",
-    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.4.1/zorak-hqs-v1.4.1.apk",
-    "sha256": "a80f4d933469ce9752f1868cb248d3c29aa011b9e5907258223682b009a8027f"
+    "versionCode": 10402,
+    "versionName": "1.4.2",
+    "mandatory": false,
+    "changelog": "Melhorias de desempenho, correções e atualização de compatibilidade.",
+    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.4.2/zorak-hqs-v1.4.2.apk",
+    "sha256": "6687f5f522d7ee21a4662b69f0c46b3ad84855aa6715dfd2f7fef04009a4a4c5"
   },
   "sources": {
     "version": 1,
