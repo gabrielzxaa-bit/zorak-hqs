@@ -11,6 +11,7 @@ import com.example.data.local.TomoBirdDatabase
 import com.example.data.network.AdBlockEngine
 import com.example.data.network.DnsProvider
 import com.example.data.network.NetworkClient
+import com.example.data.network.OffscreenWebViewExtractor
 import com.example.data.ranking.RankingApiClient
 import com.example.data.ranking.RankingSyncManager
 import com.example.data.repository.MangaRepository
@@ -38,6 +39,13 @@ import kotlinx.coroutines.launch
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun launchBackgroundIo(block: suspend () -> Unit) {
+        appScope.launch {
+            runCatching { block() }
+                .onFailure { if (it is CancellationException) throw it }
+        }
+    }
 
     @Volatile
     var currentPreferredLanguage: String = "pt-br"
@@ -82,7 +90,13 @@ class AppContainer(context: Context) {
     val networkClient: NetworkClient = NetworkClient(
         adBlockEngine = adBlockEngine,
         initialDnsProvider = DnsProvider.ADGUARD_DEFAULT
-    )
+    ).also { client ->
+        client.webViewHtmlFetcher = OffscreenWebViewExtractor(
+            context = appContext,
+            networkClient = client,
+            adBlockEngine = adBlockEngine
+        )
+    }
     val storageManager: StorageManager = StorageManager(context)
     val sourceRegistry: SourceRegistry = SourceRegistry(
         context = context,

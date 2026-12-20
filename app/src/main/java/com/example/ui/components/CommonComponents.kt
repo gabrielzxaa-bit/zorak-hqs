@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -64,6 +65,12 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.ui.theme.NewChaptersBadgeDarkBg
+import com.example.ui.theme.NewChaptersBadgeDarkBorder
+import com.example.ui.theme.NewChaptersBadgeDarkText
+import com.example.ui.theme.NewChaptersBadgeLightBg
+import com.example.ui.theme.NewChaptersBadgeLightBorder
+import com.example.ui.theme.NewChaptersBadgeLightText
 import java.io.File
 
 @Composable
@@ -194,6 +201,52 @@ fun AdultContentBadge(modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun newChaptersAccentColor(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) NewChaptersBadgeDarkBg else NewChaptersBadgeLightBg
+}
+
+@Composable
+fun NewChaptersBadge(
+    count: Int,
+    compact: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    if (count <= 0) return
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bgColor = if (isDark) NewChaptersBadgeDarkBg else NewChaptersBadgeLightBg
+    val textColor = if (isDark) NewChaptersBadgeDarkText else NewChaptersBadgeLightText
+    val borderColor = if (isDark) {
+        NewChaptersBadgeDarkBorder.copy(alpha = 0.88f)
+    } else {
+        NewChaptersBadgeLightBorder.copy(alpha = 0.92f)
+    }
+    val label = when {
+        compact && count > 99 -> "+99"
+        compact -> "+$count"
+        count > 99 -> "+99 novos"
+        count == 1 -> "1 novo"
+        else -> "$count novos"
+    }
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 3.dp,
+        modifier = modifier.testTag("new_chapters_badge")
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = if (compact) 7.dp else 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
 fun MangaGridCard(
     title: String,
     coverUrl: String,
@@ -210,14 +263,20 @@ fun MangaGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasNewChapters = newChaptersCount > 0
+    val cardBorder = if (hasNewChapters) {
+        BorderStroke(1.5.dp, newChaptersAccentColor().copy(alpha = 0.88f))
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = cardBorder,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (hasNewChapters) 4.dp else 2.dp)
     ) {
         Column {
             Box(
@@ -276,17 +335,10 @@ fun MangaGridCard(
                             .padding(6.dp)
                     ) {
                         if (newChaptersCount > 0) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiary,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = if (newChaptersCount > 99) "+99 NOVO" else "+$newChaptersCount NOVO",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onTertiary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                            NewChaptersBadge(
+                                count = newChaptersCount,
+                                compact = true
+                            )
                         }
                         if (unreadCount > 0 && unreadCount != newChaptersCount) {
                             Surface(
@@ -412,13 +464,20 @@ fun MangaListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasNewChapters = newChaptersCount > 0
+    val rowBorder = if (hasNewChapters) {
+        BorderStroke(1.5.dp, newChaptersAccentColor().copy(alpha = 0.88f))
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        border = rowBorder,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (hasNewChapters) 3.dp else 1.dp)
     ) {
         Row(
             modifier = Modifier
@@ -499,17 +558,10 @@ fun MangaListRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (newChaptersCount > 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiary,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = if (newChaptersCount > 99) "+99 NOVO" else "+$newChaptersCount NOVO",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
+                        NewChaptersBadge(
+                            count = newChaptersCount,
+                            compact = false
+                        )
                     }
                     if (unreadCount > 0 && unreadCount != newChaptersCount) {
                         Surface(
@@ -544,6 +596,7 @@ fun SourceErrorCard(
     onRetry: () -> Unit,
     webViewUrl: String? = null,
     onOpenWebView: ((String) -> Unit)? = null,
+    isAntiBotError: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -566,7 +619,7 @@ fun SourceErrorCard(
                 modifier = Modifier.size(40.dp)
             )
             Text(
-                text = "Não foi possível carregar",
+                text = if (isAntiBotError) "Verificação anti-bot necessária" else "Não foi possível carregar",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -576,23 +629,52 @@ fun SourceErrorCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onRetry,
-                    modifier = Modifier.testTag("error_retry_button")
+            if (isAntiBotError && !webViewUrl.isNullOrBlank() && onOpenWebView != null) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Tentar novamente")
-                }
-                if (!webViewUrl.isNullOrBlank() && onOpenWebView != null) {
-                    OutlinedButton(
+                    Button(
                         onClick = { onOpenWebView(webViewUrl) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary
+                        ),
                         modifier = Modifier.testTag("error_webview_button")
                     ) {
                         Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("WebView")
+                        Text("Resolver no WebView")
+                    }
+                    OutlinedButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("error_retry_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tentar novamente")
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("error_retry_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tentar novamente")
+                    }
+                    if (!webViewUrl.isNullOrBlank() && onOpenWebView != null) {
+                        OutlinedButton(
+                            onClick = { onOpenWebView(webViewUrl) },
+                            modifier = Modifier.testTag("error_webview_button")
+                        ) {
+                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("WebView")
+                        }
                     }
                 }
             }

@@ -1,7 +1,6 @@
 package com.example.data.update
 
 import com.example.util.AppConstants
-import com.example.util.PixPayloadGenerator
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -10,7 +9,6 @@ data class UpdateManifest(
     val app: AppUpdateInfo? = null,
     val sources: SourcesUpdateInfo? = null,
     val adblock: AdBlockUpdateInfo? = null,
-    val donation: DonationConfig? = null,
     val ranking: RankingOtaConfig? = null
 )
 
@@ -29,35 +27,6 @@ data class RankingOtaConfig(
             enabled = enabled,
             apiBaseUrl = resolvedUrl
         )
-    }
-}
-
-@Serializable
-data class DonationConfig(
-    val pixKey: String = "",
-    val pixKeyType: String = "",
-    val recipientName: String = "",
-    val city: String = ""
-) {
-    /**
-     * Returns a trimmed [DonationConfig] if all fields satisfy BACEN EMV / PixPayloadGenerator
-     * constraints, or null if any field is empty or out of bounds.
-     */
-    fun validatedOrNull(): DonationConfig? {
-        val normalized = DonationConfig(
-            pixKey = pixKey.trim(),
-            pixKeyType = pixKeyType.trim(),
-            recipientName = recipientName.trim(),
-            city = city.trim()
-        )
-        return normalized.takeIf {
-            PixPayloadGenerator.isValidDonationFields(
-                pixKey = it.pixKey,
-                pixKeyType = it.pixKeyType,
-                recipientName = it.recipientName,
-                city = it.city
-            )
-        }
     }
 }
 

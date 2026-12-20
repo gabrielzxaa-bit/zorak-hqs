@@ -80,3 +80,12 @@ val ReaderOverlayScrim = Color(0xD916100E)
 val ReaderSepiaTint = Color(0x3D9E6B3B)
 val ReaderNightDimTint = Color(0x660A0706)
 val StatusSuccessWarm = Color(0xFF7CB36D)
+
+// --- New Chapters Highlight Badge & Card Accent ---
+val NewChaptersBadgeDarkBg = Color(0xFFFF922E)       // Âmbar-coral luminoso sobre tema Espresso
+val NewChaptersBadgeDarkText = Color(0xFF1B0D03)     // Contraste AAA sobre âmbar luminoso
+val NewChaptersBadgeDarkBorder = Color(0xFFFFE2C2)   // Borda clara sutil para leitura em capas escuras e claras
+
+val NewChaptersBadgeLightBg = Color(0xFFC94A0F)      // Terracota-âmbar vibrante sobre tema Pergaminho
+val NewChaptersBadgeLightText = Color(0xFFFFFDFB)    // Contraste alto sobre terracota
+val NewChaptersBadgeLightBorder = Color(0xFFFFE9DB)  // Borda sutil nítida sobre capas variadas

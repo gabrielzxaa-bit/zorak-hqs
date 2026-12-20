@@ -138,7 +138,12 @@ class WebtoonImageSlicer(
         BitmapFactory.decodeFile(localFile.absolutePath, bounds)
         val width = bounds.outWidth
         val height = bounds.outHeight
-        if (width <= 0 || height <= 0) return@withContext null
+        if (width <= 0 || height <= 0) {
+            if (!page.isLocalFile && localFile.parentFile == cacheDir) {
+                runCatching { localFile.delete() }
+            }
+            return@withContext null
+        }
 
         val slices = computeVerticalSlices(width, height, DEFAULT_MAX_SLICE_HEIGHT)
         val needsSlicing = shouldSliceVertically(width, height, DEFAULT_MAX_SLICE_HEIGHT) && slices.size > 1
@@ -225,6 +230,18 @@ class WebtoonImageSlicer(
         metadataCache.clear()
     }
 
+    fun clearAllCaches(pageUrls: Collection<String> = emptyList()) {
+        clearMemoryCache()
+        pageUrls.forEach { url ->
+            if (url.isNotBlank()) {
+                val cached = File(cacheDir, "${sha256Hex(url)}.img")
+                if (cached.exists()) {
+                    runCatching { cached.delete() }
+                }
+            }
+        }
+    }
+
     private fun resolveOrDownloadToDisk(page: SourcePage): File? {
         if (page.isLocalFile) {
             val f = File(page.imageUrl)
@@ -232,46 +249,64 @@ class WebtoonImageSlicer(
         }
         val target = File(cacheDir, "${sha256Hex(page.imageUrl)}.img")
         if (target.exists() && target.length() > 0L) {
-            target.setLastModified(System.currentTimeMillis())
-            return target
+            if (isValidImageFile(target)) {
+                target.setLastModified(System.currentTimeMillis())
+                return target
+            }
+            runCatching { target.delete() }
         }
-        val tempFile = File(cacheDir, "${target.name}.${System.nanoTime()}.tmp")
-        return try {
-            networkClient.executeRaw(page.imageUrl, page.headers).use { response ->
-                val body = response.body ?: return null
-                FileOutputStream(tempFile).use { out ->
-                    body.byteStream().use { input ->
-                        input.copyTo(out, bufferSize = 16 * 1024)
+        val candidates = listOf(page.imageUrl) + page.fallbackImageUrls
+        for (candidate in candidates) {
+            val tempFile = File(cacheDir, "${target.name}.${System.nanoTime()}.tmp")
+            try {
+                val downloadedOk = networkClient.executeImageRaw(candidate, page.headers).use { response ->
+                    if (NetworkClient.isLikelyNonImageContentType(response.header("Content-Type"))) {
+                        false
+                    } else {
+                        val body = response.body ?: return@use false
+                        FileOutputStream(tempFile).use { out ->
+                            body.byteStream().use { input ->
+                                input.copyTo(out, bufferSize = 16 * 1024)
+                            }
+                            out.flush()
+                            runCatching { out.fd.sync() }
+                        }
+                        tempFile.length() > 0L && isValidImageFile(tempFile)
                     }
-                    out.flush()
-                    runCatching { out.fd.sync() }
                 }
-            }
-            if (tempFile.length() <= 0L) {
-                tempFile.delete()
-                return null
-            }
-            // Atomic rename: never delete an existing valid target before rename succeeds on POSIX/Android.
-            if (!tempFile.renameTo(target)) {
-                if (target.exists() && target.length() > 0L) {
+                if (!downloadedOk) {
                     tempFile.delete()
-                } else {
-                    target.delete()
-                    if (!tempFile.renameTo(target)) {
+                    continue
+                }
+                // Atomic rename: never delete an existing valid target before rename succeeds on POSIX/Android.
+                if (!tempFile.renameTo(target)) {
+                    if (target.exists() && target.length() > 0L && isValidImageFile(target)) {
                         tempFile.delete()
-                        return null
+                    } else {
+                        target.delete()
+                        if (!tempFile.renameTo(target)) {
+                            tempFile.delete()
+                            continue
+                        }
                     }
                 }
+                trimDiskCacheIfNeeded()
+                return target
+            } catch (ce: CancellationException) {
+                tempFile.delete()
+                throw ce
+            } catch (_: Exception) {
+                tempFile.delete()
             }
-            trimDiskCacheIfNeeded()
-            target
-        } catch (ce: CancellationException) {
-            tempFile.delete()
-            throw ce
-        } catch (_: Exception) {
-            tempFile.delete()
-            null
         }
+        return null
+    }
+
+    private fun isValidImageFile(file: File): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        return bounds.outWidth > 0 && bounds.outHeight > 0
     }
 
     private fun trimDiskCacheIfNeeded() {

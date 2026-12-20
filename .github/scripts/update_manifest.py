@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Updates the 'app' section of update-manifest.json for a new Zorak HQs release
-while strictly preserving existing top-level sections such as 'donation',
+while strictly preserving existing top-level sections such as 'ranking',
 'sources', 'adblock', and 'schemaVersion'.
 """
 
@@ -53,7 +53,7 @@ def update_manifest_dict(
             "apiBaseUrl": DEFAULT_RANKING_API_URL,
         }
 
-    # Existing 'donation', 'ranking' (and any other custom top-level keys) remain untouched in `updated`.
+    # Existing 'ranking' and any other custom top-level keys remain untouched in `updated`.
     return updated
 
 

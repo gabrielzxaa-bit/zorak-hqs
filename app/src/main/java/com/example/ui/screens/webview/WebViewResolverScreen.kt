@@ -7,6 +7,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -147,8 +148,14 @@ fun WebViewResolverScreen(
         AdBlockEngine.extractHost(safeStartUrl)
     }
 
+    BackHandler {
+        networkClient.cookieJar.syncFromWebView()
+        onBack()
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            networkClient.cookieJar.syncFromWebView()
             webViewRef?.apply {
                 stopLoading()
                 destroy()
@@ -184,7 +191,13 @@ fun WebViewResolverScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("webview_resolver_back")) {
+                    IconButton(
+                        onClick = {
+                            networkClient.cookieJar.syncFromWebView()
+                            onBack()
+                        },
+                        modifier = Modifier.testTag("webview_resolver_back")
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
                     }
                 },
@@ -283,7 +296,7 @@ fun WebViewResolverScreen(
                         settings.allowContentAccess = false
                         settings.setSupportMultipleWindows(false)
                         settings.javaScriptCanOpenWindowsAutomatically = false
-                        settings.userAgentString = networkClient.userAgent
+                        settings.userAgentString = networkClient.effectiveUserAgent()
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {

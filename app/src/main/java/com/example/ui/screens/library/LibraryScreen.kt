@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class LibraryFilter(val label: String) {
     ALL("Todos"),
@@ -101,6 +102,36 @@ enum class LibrarySort(val label: String) {
     RECENT_READ("Lidos recentemente"),
     ALPHABETICAL("A–Z"),
     UNREAD("Mais não lidos")
+}
+
+fun sortLibraryMangas(
+    mangas: List<MangaEntity>,
+    sort: LibrarySort
+): List<MangaEntity> {
+    val userComparator: Comparator<MangaEntity> = when (sort) {
+        LibrarySort.LAST_UPDATED -> compareByDescending<MangaEntity> { it.lastUpdatedAt }
+            .thenBy { it.title.lowercase(Locale.ROOT) }
+        LibrarySort.RECENT_READ -> compareByDescending<MangaEntity> { it.lastReadAt }
+            .thenBy { it.title.lowercase(Locale.ROOT) }
+        LibrarySort.ALPHABETICAL -> compareBy<MangaEntity> { it.title.lowercase(Locale.ROOT) }
+        LibrarySort.UNREAD -> compareByDescending<MangaEntity> { it.unreadCount }
+            .thenBy { it.title.lowercase(Locale.ROOT) }
+    }
+    return mangas.sortedWith(
+        Comparator { a, b ->
+            val aHasNew = a.newChaptersCount > 0
+            val bHasNew = b.newChaptersCount > 0
+            when {
+                aHasNew && !bHasNew -> -1
+                !aHasNew && bHasNew -> 1
+                aHasNew && bHasNew -> {
+                    val byNewAt = b.lastNewChapterAt.compareTo(a.lastNewChapterAt)
+                    if (byNewAt != 0) byNewAt else userComparator.compare(a, b)
+                }
+                else -> userComparator.compare(a, b)
+            }
+        }
+    )
 }
 
 data class LibraryUiState(
@@ -176,14 +207,7 @@ class LibraryViewModel(private val container: AppContainer) : ViewModel() {
                 val matchesQuery = query.isBlank() || manga.title.contains(query.trim(), ignoreCase = true)
                 matchesFilter && matchesSource && matchesQuery && matchesStatus
             }
-            .let { list ->
-                when (sort) {
-                    LibrarySort.LAST_UPDATED -> list.sortedByDescending { it.lastUpdatedAt }
-                    LibrarySort.RECENT_READ -> list.sortedByDescending { it.lastReadAt }
-                    LibrarySort.ALPHABETICAL -> list.sortedBy { it.title.lowercase() }
-                    LibrarySort.UNREAD -> list.sortedByDescending { it.unreadCount }
-                }
-            }
+            .let { list -> sortLibraryMangas(list, sort) }
         state.copy(
             mangas = filtered,
             selectedSort = sort,
@@ -615,7 +639,7 @@ fun LibraryScreen(
                                 coverUrl = manga.coverUrl,
                                 sourceLabel = viewModel.sourceLabel(manga.sourceId),
                                 unreadCount = (totalCount - readCount).coerceAtLeast(0),
-                                newChaptersCount = state.newChapterCounts[manga.id] ?: 0,
+                                newChaptersCount = manga.newChaptersCount,
                                 downloadedCount = manga.downloadedCount,
                                 readProgressLabel = readLabel,
                                 lastReadSubtitle = manga.lastReadChapterTitle?.let { "Último: $it" },
@@ -646,7 +670,7 @@ fun LibraryScreen(
                                 subtitle = manga.lastReadChapterTitle?.let { "Último lido: $it" }
                                     ?: "$totalCount capítulo(s) • ${manga.status}",
                                 unreadCount = (totalCount - readCount).coerceAtLeast(0),
-                                newChaptersCount = state.newChapterCounts[manga.id] ?: 0,
+                                newChaptersCount = manga.newChaptersCount,
                                 downloadedCount = manga.downloadedCount,
                                 readProgressLabel = readLabel,
                                 readingStatus = manga.readingStatusEnum.takeIf { state.selectedStatus != ReadingStatus.READING && it != ReadingStatus.READING },

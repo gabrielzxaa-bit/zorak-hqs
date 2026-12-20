@@ -101,7 +101,10 @@ data class BackupHistory(
     val chapterTitle: String,
     val pageIndex: Int,
     val totalPages: Int,
-    val readAt: Long = 0L
+    val readAt: Long = 0L,
+    val mangaUrl: String = "",
+    val chapterUrl: String = "",
+    val chapterNumber: Float = -1f
 )
 
 @Serializable
@@ -176,7 +179,7 @@ class BackupManager(
             val libraryMangas = db.mangaDao().getLibraryList().filter { !it.isLocal }
             val chapters = db.chapterDao().getChaptersForLibrary().filter { it.sourceId != SourceRegistry.LOCAL_SOURCE_ID }
             val bookmarks = db.bookmarkDao().getAllBookmarks()
-            val history = db.historyDao().getAllHistory().filter { it.sourceId != SourceRegistry.LOCAL_SOURCE_ID }
+            val history = db.readingHistoryDao().getAllHistory().filter { it.sourceId != SourceRegistry.LOCAL_SOURCE_ID }
             val customSources = db.sourceConfigDao().getAllSources()
                 .filter { !it.isNative && it.definitionJson.isNotBlank() }
                 .mapNotNull { runCatching { json.decodeFromString<SourceDefinition>(it.definitionJson) }.getOrNull() }
@@ -245,9 +248,12 @@ class BackupManager(
                         sourceId = h.sourceId,
                         chapterId = h.chapterId,
                         chapterTitle = h.chapterTitle,
-                        pageIndex = h.pageIndex,
+                        pageIndex = h.lastPageIndex,
                         totalPages = h.totalPages,
-                        readAt = h.readAt
+                        readAt = h.lastReadAt,
+                        mangaUrl = h.mangaUrl,
+                        chapterUrl = h.chapterUrl,
+                        chapterNumber = h.chapterNumber
                     )
                 },
                 customSources = customSources,
@@ -417,17 +423,20 @@ class BackupManager(
 
             // 5. Restore reading history
             payload.history.forEach { h ->
-                db.historyDao().upsertHistory(
+                db.readingHistoryDao().upsert(
                     ReadingHistoryEntity(
                         mangaId = h.mangaId,
+                        sourceId = h.sourceId,
+                        mangaUrl = h.mangaUrl,
                         mangaTitle = h.mangaTitle,
                         mangaCoverUrl = h.mangaCoverUrl,
-                        sourceId = h.sourceId,
                         chapterId = h.chapterId,
+                        chapterUrl = h.chapterUrl,
                         chapterTitle = h.chapterTitle,
-                        pageIndex = h.pageIndex,
+                        chapterNumber = h.chapterNumber,
+                        lastPageIndex = h.pageIndex,
                         totalPages = h.totalPages,
-                        readAt = h.readAt
+                        lastReadAt = h.readAt
                     )
                 )
             }

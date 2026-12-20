@@ -117,8 +117,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import coil.Coil
+import coil.annotation.ExperimentalCoilApi
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
@@ -130,7 +134,9 @@ import com.example.data.local.ReaderColorFilter
 import com.example.data.local.ReaderMode
 import com.example.data.local.ReadingDirection
 import com.example.data.local.UserSettings
+import com.example.data.network.AntiBotChallengeException
 import com.example.data.network.HttpStatusException
+import com.example.data.network.NetworkClient
 import com.example.data.ranking.RankingSyncManager
 import com.example.data.sources.ExternalChapterException
 import com.example.data.sources.SourcePage
@@ -140,6 +146,7 @@ import com.example.ui.theme.ReaderNightDimTint
 import com.example.ui.theme.ReaderOverlayScrim
 import com.example.ui.theme.ReaderSepiaTint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -152,6 +159,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -170,8 +178,10 @@ data class ReaderUiState(
     val widePageUrls: Set<String> = emptySet(),
     val currentPageIndex: Int = 0,
     val scrollSyncRevision: Long = 0L,
+    val retryRevision: Long = 0L,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
+    val isAntiBotChallenge: Boolean = false,
     val webViewBypassUrl: String? = null,
     val isCurrentPageBookmarked: Boolean = false,
     val settings: UserSettings = UserSettings()
@@ -197,8 +207,11 @@ class ReaderViewModel(
 
     val pageProcessor = PageImageProcessor(container.networkClient)
     val webtoonSlicer = WebtoonImageSlicer(container.appContext, container.networkClient)
+    val defaultUserAgent: String
+        get() = container.networkClient.effectiveUserAgent()
 
     private val probingWebtoonUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var lastAttemptedChapterId: String = initialChapterId
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
@@ -215,6 +228,16 @@ class ReaderViewModel(
     private var chapterMaxOriginalPageIndex: Int = -1
     private var chapterOrganicRecorded: Boolean = false
     private var activeOrganicChapterId: String? = null
+
+    private data class PendingProgressSave(
+        val chapterId: String,
+        val pageIndex: Int,
+        val totalPages: Int,
+        val markRead: Boolean
+    )
+
+    @Volatile
+    private var pendingProgressSave: PendingProgressSave? = null
 
     init {
         viewModelScope.launch {
@@ -256,6 +279,7 @@ class ReaderViewModel(
     }
 
     fun loadChapter(chapterId: String, startPage: Int = 0, startAtEnd: Boolean = false) {
+        lastAttemptedChapterId = chapterId
         loadChapterJob?.cancel()
         preloadJob?.cancel()
         organicReadTimerJob?.cancel()
@@ -269,6 +293,7 @@ class ReaderViewModel(
                 it.copy(
                     isLoading = true,
                     errorMessage = null,
+                    isAntiBotChallenge = false,
                     webViewBypassUrl = null,
                     pages = emptyList(),
                     displayPages = emptyList(),
@@ -323,7 +348,7 @@ class ReaderViewModel(
                         isLoading = false
                     )
                 }
-                onPageChanged(resolvedIdx)
+                onPageChanged(resolvedIdx, immediatePersist = true)
                 if (settings.readerMode == ReaderMode.WEBTOON_VERTICAL &&
                     !settings.autoCropBorders &&
                     !settings.autoSplitDoublePages
@@ -332,15 +357,23 @@ class ReaderViewModel(
                 }
             }.onFailure { err ->
                 if (err is CancellationException) throw err
+                val isAntiBot = err is AntiBotChallengeException ||
+                    (err is HttpStatusException && err.requiresWebViewBypass)
+                val chapterHttpUrl = chapter?.url?.takeIf {
+                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                }
                 val webUrl = (err as? ExternalChapterException)?.externalUrl
+                    ?: (err as? AntiBotChallengeException)?.challengeUrl
                     ?: (err as? HttpStatusException)
                         ?.takeIf { it.requiresWebViewBypass }
                         ?.requestUrl
+                    ?: chapterHttpUrl
                     ?: chapter?.let { container.sourceRegistry.getSourceById(it.sourceId)?.baseUrl }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         errorMessage = err.message ?: "Erro ao carregar páginas do capítulo.",
+                        isAntiBotChallenge = isAntiBot,
                         webViewBypassUrl = webUrl
                     )
                 }
@@ -349,12 +382,42 @@ class ReaderViewModel(
     }
 
     /**
-     * "Tentar novamente" do capítulo: descarta caches de bitmap/bytes em memória e refaz o fetch
-     * real das URLs de páginas na fonte (URLs temporárias, como as do MangaDex At-Home, expiram).
+     * "Tentar novamente" do capítulo: sincroniza cookies, descarta caches em memória/disco
+     * (Bitmap, bytes brutos, Webtoon slicer e Coil) e refaz o fetch completo das páginas.
      */
+    @OptIn(ExperimentalCoilApi::class)
     fun retryChapter(chapterId: String) {
+        val urlsToEvict = _uiState.value.pages
+            .filterNot { it.isLocalFile }
+            .flatMap { listOf(it.imageUrl) + it.fallbackImageUrls }
+            .distinct()
+
+        container.networkClient.cookieJar.syncFromWebView()
         pageProcessor.clearMemoryCache()
-        loadChapter(chapterId, 0)
+        webtoonSlicer.clearMemoryCache()
+        _uiState.update { it.copy(retryRevision = it.retryRevision + 1L) }
+
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                webtoonSlicer.clearAllCaches(urlsToEvict)
+                runCatching {
+                    val loader = Coil.imageLoader(container.appContext)
+                    urlsToEvict.forEach { url ->
+                        loader.memoryCache?.remove(MemoryCache.Key(url))
+                        loader.diskCache?.remove(url)
+                    }
+                }
+            }
+            loadChapter(chapterId, 0)
+        }
+    }
+
+    /**
+     * Chamado imediatamente ao voltar do [WebViewResolverScreen] após resolução de anti-bot/Cloudflare.
+     */
+    fun onWebViewChallengeResolved() {
+        val targetId = _uiState.value.currentChapter?.id ?: lastAttemptedChapterId
+        retryChapter(targetId)
     }
 
     fun onWidePageDetected(imageUrl: String) {
@@ -467,7 +530,11 @@ class ReaderViewModel(
         }
     }
 
-    fun onPageChanged(displayIndex: Int, furthestDisplayIndex: Int = displayIndex) {
+    fun onPageChanged(
+        displayIndex: Int,
+        furthestDisplayIndex: Int = displayIndex,
+        immediatePersist: Boolean = false
+    ) {
         val state = _uiState.value
         val chap = state.currentChapter ?: return
         val clampedIdx = displayIndex.coerceIn(0, (state.displayPages.size - 1).coerceAtLeast(0))
@@ -479,20 +546,35 @@ class ReaderViewModel(
         val originalPage = displayPage.originalIndex
         val furthestOriginal = furthestPage.originalIndex
         val total = state.pages.size
+        val markRead = total > 0 && furthestOriginal >= total - 1
 
         _uiState.update { it.copy(currentPageIndex = clampedIdx) }
         schedulePreload(clampedIdx)
         evaluateOrganicChapterRead(chap = chap, furthestOriginal = furthestOriginal, totalPages = total)
 
+        val savePayload = PendingProgressSave(
+            chapterId = chap.id,
+            pageIndex = originalPage,
+            totalPages = total,
+            markRead = markRead
+        )
+        pendingProgressSave = savePayload
+
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
+            if (!immediatePersist && !markRead) {
+                delay(220L)
+            }
             container.repository.saveReadingProgress(
                 mangaId = mangaId,
-                chapterId = chap.id,
-                pageIndex = originalPage,
-                totalPages = total,
-                markRead = total > 0 && furthestOriginal >= total - 1
+                chapterId = savePayload.chapterId,
+                pageIndex = savePayload.pageIndex,
+                totalPages = savePayload.totalPages,
+                markRead = savePayload.markRead
             )
+            if (pendingProgressSave == savePayload) {
+                pendingProgressSave = null
+            }
             val bookmarked = container.repository.isPageBookmarked(chap.id, originalPage)
             _uiState.update { it.copy(isCurrentPageBookmarked = bookmarked) }
         }
@@ -687,6 +769,19 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        val pending = pendingProgressSave
+        pendingProgressSave = null
+        if (pending != null) {
+            container.launchBackgroundIo {
+                container.repository.saveReadingProgress(
+                    mangaId = mangaId,
+                    chapterId = pending.chapterId,
+                    pageIndex = pending.pageIndex,
+                    totalPages = pending.totalPages,
+                    markRead = pending.markRead
+                )
+            }
+        }
         super.onCleared()
         loadChapterJob?.cancel()
         preloadJob?.cancel()
@@ -1133,7 +1228,8 @@ fun ReaderScreen(
                         webViewUrl = state.webViewBypassUrl,
                         onOpenWebView = { url ->
                             onOpenWebViewResolver(url, state.manga?.title ?: "Resolver Cloudflare")
-                        }
+                        },
+                        isAntiBotError = state.isAntiBotChallenge
                     )
                 }
             }
@@ -1192,6 +1288,8 @@ fun ReaderScreen(
                                 WebtoonTileOrPageImage(
                                     item = item,
                                     slicer = viewModel.webtoonSlicer,
+                                    defaultUserAgent = viewModel.defaultUserAgent,
+                                    chapterRetryRevision = state.retryRevision,
                                     onWidePageDetected = viewModel::onWidePageDetected,
                                     onTileDecodeFailed = viewModel::onWebtoonTileDecodeFailed
                                 )
@@ -1258,6 +1356,8 @@ fun ReaderScreen(
                                             HighQualityCoilPageImage(
                                                 page = p,
                                                 fillWidthOnly = false,
+                                                defaultUserAgent = viewModel.defaultUserAgent,
+                                                chapterRetryRevision = state.retryRevision,
                                                 onWidePageDetected = viewModel::onWidePageDetected
                                             )
                                         }
@@ -1290,6 +1390,8 @@ fun ReaderScreen(
                                     HighQualityCoilPageImage(
                                         page = page,
                                         fillWidthOnly = false,
+                                        defaultUserAgent = viewModel.defaultUserAgent,
+                                        chapterRetryRevision = state.retryRevision,
                                         onWidePageDetected = viewModel::onWidePageDetected
                                     )
                                 }
@@ -1665,10 +1767,19 @@ fun ReaderScreen(
                                 }
                                 .testTag("thumbnail_page_$idx")
                         ) {
+                            val thumbHeaders = NetworkClient.buildImageHeaders(
+                                baseHeaders = page.sourcePage.headers,
+                                userAgent = viewModel.defaultUserAgent,
+                                includeAdBlockBypass = true
+                            )
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(if (page.sourcePage.isLocalFile) File(page.sourcePage.imageUrl) else page.sourcePage.imageUrl)
-                                    .apply { page.sourcePage.headers.forEach { (k, v) -> addHeader(k, v) } }
+                                    .apply {
+                                        if (!page.sourcePage.isLocalFile) {
+                                            thumbHeaders.forEach { (k, v) -> addHeader(k, v) }
+                                        }
+                                    }
                                     .size(220)
                                     .build(),
                                 contentDescription = "Miniatura página ${idx + 1}",
@@ -2022,7 +2133,10 @@ private fun ProcessedReaderImage(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = { retryNonce++ }) {
+                OutlinedButton(onClick = {
+                    processor.evictPage(page.sourcePage.imageUrl)
+                    retryNonce++
+                }) {
                     Icon(Icons.Default.Refresh, contentDescription = null)
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Text("Tentar novamente")
@@ -2049,7 +2163,9 @@ private fun ProcessedReaderImage(
 internal fun buildHighQualityPageImageRequest(
     context: Context,
     sourcePage: SourcePage,
-    retryNonce: Int = 0
+    retryNonce: Int = 0,
+    defaultUserAgent: String = UserSettings.DEFAULT_USER_AGENT,
+    bypassCache: Boolean = retryNonce > 0
 ): ImageRequest {
     // A cada "Tentar novamente" alterna para a próxima URL alternativa (ex.: MangaDex data-saver).
     val candidates = listOf(sourcePage.imageUrl) + sourcePage.fallbackImageUrls
@@ -2058,9 +2174,24 @@ internal fun buildHighQualityPageImageRequest(
     } else {
         candidates[retryNonce.coerceAtLeast(0) % candidates.size]
     }
+    val effectiveHeaders = if (sourcePage.isLocalFile) {
+        emptyMap()
+    } else {
+        NetworkClient.buildImageHeaders(
+            baseHeaders = sourcePage.headers,
+            userAgent = defaultUserAgent,
+            includeAdBlockBypass = true
+        )
+    }
     return ImageRequest.Builder(context)
         .data(data)
-        .apply { sourcePage.headers.forEach { (k, v) -> addHeader(k, v) } }
+        .apply {
+            effectiveHeaders.forEach { (k, v) -> addHeader(k, v) }
+            if (bypassCache) {
+                memoryCachePolicy(CachePolicy.WRITE_ONLY)
+                diskCachePolicy(CachePolicy.WRITE_ONLY)
+            }
+        }
         .size(Size.ORIGINAL)
         .precision(Precision.EXACT)
         .bitmapConfig(Bitmap.Config.ARGB_8888)
@@ -2074,17 +2205,32 @@ internal fun buildHighQualityPageImageRequest(
 private fun HighQualityCoilPageImage(
     page: DisplayReaderPage,
     fillWidthOnly: Boolean,
+    defaultUserAgent: String = UserSettings.DEFAULT_USER_AGENT,
+    chapterRetryRevision: Long = 0L,
     onWidePageDetected: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var retryNonce by remember(page.key) { mutableIntStateOf(0) }
-    var painterState by remember(page.key, retryNonce) {
+    var retryNonce by remember(page.key, chapterRetryRevision) { mutableIntStateOf(0) }
+    var painterState by remember(page.key, chapterRetryRevision, retryNonce) {
         mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
     }
     val latestOnWideDetected by rememberUpdatedState(onWidePageDetected)
 
-    val imageRequest = remember(page.sourcePage.imageUrl, page.sourcePage.isLocalFile, page.sourcePage.headers, retryNonce) {
-        buildHighQualityPageImageRequest(context, page.sourcePage, retryNonce)
+    val imageRequest = remember(
+        page.sourcePage.imageUrl,
+        page.sourcePage.isLocalFile,
+        page.sourcePage.headers,
+        defaultUserAgent,
+        chapterRetryRevision,
+        retryNonce
+    ) {
+        buildHighQualityPageImageRequest(
+            context = context,
+            sourcePage = page.sourcePage,
+            retryNonce = retryNonce,
+            defaultUserAgent = defaultUserAgent,
+            bypassCache = retryNonce > 0 || chapterRetryRevision > 0L
+        )
     }
 
     Box(
@@ -2150,6 +2296,8 @@ private fun HighQualityCoilPageImage(
 private fun WebtoonTileOrPageImage(
     item: ReaderDisplayItem,
     slicer: WebtoonImageSlicer,
+    defaultUserAgent: String = UserSettings.DEFAULT_USER_AGENT,
+    chapterRetryRevision: Long = 0L,
     onWidePageDetected: (String) -> Unit,
     onTileDecodeFailed: (String) -> Unit
 ) {
@@ -2157,6 +2305,8 @@ private fun WebtoonTileOrPageImage(
         HighQualityCoilPageImage(
             page = item.displayPage,
             fillWidthOnly = true,
+            defaultUserAgent = defaultUserAgent,
+            chapterRetryRevision = chapterRetryRevision,
             onWidePageDetected = onWidePageDetected
         )
         return

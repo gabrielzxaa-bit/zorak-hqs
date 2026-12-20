@@ -17,6 +17,7 @@ import com.example.data.local.ReadingStatus
 import com.example.data.local.ReadingStatusRules
 import com.example.data.local.readingStatusEnum
 import com.example.data.local.TomoBirdDatabase
+import com.example.data.network.NetworkClient
 import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceManga
 import com.example.data.sources.SourcePage
@@ -107,7 +108,7 @@ class MangaRepository(
         if (allowAdult) list else list.filter { !it.isAdult }
     }
     val historyFlow: Flow<List<ReadingHistoryEntity>> = combine(
-        db.historyDao().observeHistory(),
+        db.readingHistoryDao().observeHistory(),
         adultMangaIdsFlow,
         allowAdultFlow
     ) { list, adultIds, allowAdult ->
@@ -248,6 +249,8 @@ class MangaRepository(
             val fetchedChapters = source.getChapters(current.url)
             val existingChapters = db.chapterDao().getChaptersForManga(mangaId).associateBy { it.id }
             val hadPreviousChapters = existingChapters.isNotEmpty()
+            val shouldTrackNewChapters = current.inLibrary &&
+                ReadingStatusRules.shouldCheckForUpdates(current.readingStatusEnum)
             val now = System.currentTimeMillis()
             var newlyDiscovered = 0
 
@@ -263,7 +266,8 @@ class MangaRepository(
                         uploadedAt = if (srcChap.uploadedAt > 0L) srcChap.uploadedAt else prev.uploadedAt
                     )
                 } else {
-                    if (hadPreviousChapters) newlyDiscovered++
+                    val markNew = hadPreviousChapters && shouldTrackNewChapters
+                    if (markNew) newlyDiscovered++
                     ChapterEntity(
                         id = cid,
                         mangaId = mangaId,
@@ -275,7 +279,7 @@ class MangaRepository(
                         language = srcChap.language,
                         uploadedAt = if (srcChap.uploadedAt > 0L) srcChap.uploadedAt else now,
                         discoveredAt = now,
-                        isNew = hadPreviousChapters
+                        isNew = markNew
                     )
                 }
             }
@@ -294,6 +298,17 @@ class MangaRepository(
                 details.isAdult ||
                 AdultContentFilter.isAdultTags(details.genres)
 
+            val resolvedNewCount = if (newlyDiscovered > 0) {
+                current.newChaptersCount + newlyDiscovered
+            } else {
+                current.newChaptersCount
+            }
+            val resolvedLastNewChapterAt = if (newlyDiscovered > 0) {
+                now
+            } else {
+                current.lastNewChapterAt
+            }
+
             val updatedManga = current.copy(
                 title = details.title.ifBlank { current.title },
                 coverUrl = details.coverUrl.ifBlank { current.coverUrl },
@@ -303,10 +318,16 @@ class MangaRepository(
                 status = details.status.ifBlank { current.status },
                 genres = if (details.genres.isNotEmpty()) details.genres.joinToString(", ") else current.genres,
                 lastUpdatedAt = resolvedLastUpdatedAt,
-                isAdult = detectedAdult
+                isAdult = detectedAdult,
+                newChaptersCount = resolvedNewCount,
+                lastNewChapterAt = resolvedLastNewChapterAt
             )
             db.mangaDao().upsertManga(updatedManga)
-            recalculateMangaCounters(mangaId, updatedAt = resolvedLastUpdatedAt)
+            recalculateMangaCounters(
+                mangaId = mangaId,
+                updatedAt = resolvedLastUpdatedAt,
+                newChaptersAddedAt = if (newlyDiscovered > 0) now else null
+            )
             Result.success(newlyDiscovered)
         } catch (ce: CancellationException) {
             throw ce
@@ -369,7 +390,11 @@ class MangaRepository(
                 status = ReadingStatusRules.initialStatusForNewLibraryEntry(null).name
             )
         } else {
-            db.mangaDao().setInLibrary(mangaId = mangaId, inLibrary = false, addedAt = 0L)
+            db.withTransaction {
+                db.mangaDao().setInLibrary(mangaId = mangaId, inLibrary = false, addedAt = 0L)
+                db.chapterDao().clearNewFlagForManga(mangaId)
+                db.mangaDao().clearNewChapters(mangaId)
+            }
         }
         newState
     }
@@ -380,14 +405,20 @@ class MangaRepository(
      */
     suspend fun setReadingStatus(mangaId: String, status: ReadingStatus): Boolean = withContext(Dispatchers.IO) {
         val manga = db.mangaDao().getManga(mangaId) ?: return@withContext false
-        if (manga.inLibrary) {
-            db.mangaDao().setReadingStatus(mangaId, status.name)
-        } else {
-            db.mangaDao().addToLibraryWithStatus(
-                mangaId = mangaId,
-                addedAt = System.currentTimeMillis(),
-                status = status.name
-            )
+        db.withTransaction {
+            if (manga.inLibrary) {
+                db.mangaDao().setReadingStatus(mangaId, status.name)
+            } else {
+                db.mangaDao().addToLibraryWithStatus(
+                    mangaId = mangaId,
+                    addedAt = System.currentTimeMillis(),
+                    status = status.name
+                )
+            }
+            if (!ReadingStatusRules.shouldCheckForUpdates(status)) {
+                db.chapterDao().clearNewFlagForManga(mangaId)
+                db.mangaDao().clearNewChapters(mangaId)
+            }
         }
         true
     }
@@ -511,17 +542,20 @@ class MangaRepository(
                     chapterTitle = matchedLastChapter.title,
                     page = resolvedLastPage
                 )
-                db.historyDao().upsertHistory(
+                db.readingHistoryDao().upsert(
                     ReadingHistoryEntity(
                         mangaId = newMangaId,
+                        sourceId = newManga.sourceId,
+                        mangaUrl = newManga.url,
                         mangaTitle = newManga.title,
                         mangaCoverUrl = newManga.coverUrl,
-                        sourceId = newManga.sourceId,
                         chapterId = matchedLastChapter.id,
+                        chapterUrl = matchedLastChapter.url,
                         chapterTitle = matchedLastChapter.title,
-                        pageIndex = resolvedLastPage,
+                        chapterNumber = matchedLastChapter.chapterNumber,
+                        lastPageIndex = resolvedLastPage,
                         totalPages = matchedLastChapter.totalPages,
-                        readAt = oldManga.lastReadAt
+                        lastReadAt = oldManga.lastReadAt
                     )
                 )
             }
@@ -548,8 +582,10 @@ class MangaRepository(
                 db.bookmarkDao().updateBookmarks(migratedBookmarks)
             }
 
-            db.historyDao().deleteHistoryForManga(oldMangaId)
+            db.readingHistoryDao().deleteByMangaId(oldMangaId)
             db.mangaDao().setInLibrary(oldMangaId, false, 0L)
+            db.chapterDao().clearNewFlagForManga(oldMangaId)
+            db.mangaDao().clearNewChapters(oldMangaId)
             recalculateMangaCounters(newMangaId, updatedAt = now)
             Result.success(newMangaId)
         } catch (ce: CancellationException) {
@@ -610,15 +646,35 @@ class MangaRepository(
             val source = sourceRegistry.getSourceById(chapter.sourceId)
                 ?: return@withContext Result.failure(SourceRemovedException(chapter.sourceId))
             val defaultHeaders = source.headers
+            val refererFallback = chapter.url.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            } ?: "${source.baseUrl.trimEnd('/')}/"
+            val userAgent = sourceRegistry.effectiveUserAgent()
             val pages = source.getPageUrls(chapter.url).map { page ->
-                if (page.isLocalFile || defaultHeaders.isEmpty()) {
+                if (page.isLocalFile) {
                     page
                 } else {
-                    page.copy(headers = defaultHeaders + page.headers)
+                    val merged = NetworkClient.buildImageHeaders(
+                        baseHeaders = defaultHeaders + page.headers,
+                        refererFallback = refererFallback,
+                        userAgent = userAgent,
+                        includeAdBlockBypass = false
+                    )
+                    page.copy(headers = merged)
                 }
             }
             if (pages.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("Nenhuma página encontrada neste capítulo."))
+            }
+            // Garante que hosts de páginas e CDNs legítimas deste capítulo nunca sejam bloqueados pelo AdBlock
+            val pageUrls = pages.filterNot { it.isLocalFile }.flatMap { page ->
+                buildList {
+                    add(page.imageUrl)
+                    addAll(page.fallbackImageUrls)
+                }
+            }
+            if (pageUrls.isNotEmpty()) {
+                sourceRegistry.adBlockEngine.registerProtectedHosts(pageUrls)
             }
             Result.success(pages)
         } catch (ce: CancellationException) {
@@ -639,33 +695,51 @@ class MangaRepository(
         val chapter = db.chapterDao().getChapter(chapterId) ?: return@withContext
         val now = System.currentTimeMillis()
         val isCompleted = markRead || (totalPages > 0 && pageIndex >= totalPages - 1)
-        db.chapterDao().updateProgress(
-            chapterId = chapterId,
-            isRead = isCompleted || chapter.isRead,
-            lastPage = pageIndex,
-            totalPages = totalPages
-        )
-        db.mangaDao().updateLastRead(
-            mangaId = mangaId,
-            readAt = now,
-            chapterId = chapterId,
-            chapterTitle = chapter.title,
-            page = pageIndex
-        )
-        db.historyDao().upsertHistory(
-            ReadingHistoryEntity(
+        db.withTransaction {
+            db.chapterDao().updateProgress(
+                chapterId = chapterId,
+                isRead = isCompleted || chapter.isRead,
+                lastPage = pageIndex,
+                totalPages = totalPages
+            )
+            if (isCompleted) {
+                val chapters = db.chapterDao().getChaptersForManga(mangaId)
+                if (isLatestChapter(chapter, chapters)) {
+                    db.chapterDao().clearNewFlagForManga(mangaId)
+                }
+            }
+            db.mangaDao().updateLastRead(
                 mangaId = mangaId,
-                mangaTitle = manga.title,
-                mangaCoverUrl = manga.coverUrl,
-                sourceId = manga.sourceId,
+                readAt = now,
                 chapterId = chapterId,
                 chapterTitle = chapter.title,
-                pageIndex = pageIndex,
-                totalPages = totalPages,
-                readAt = now
+                page = pageIndex
             )
-        )
-        recalculateMangaCounters(mangaId)
+            db.readingHistoryDao().upsert(
+                ReadingHistoryEntity(
+                    mangaId = mangaId,
+                    sourceId = manga.sourceId,
+                    mangaUrl = manga.url,
+                    mangaTitle = manga.title,
+                    mangaCoverUrl = manga.coverUrl,
+                    chapterId = chapterId,
+                    chapterUrl = chapter.url,
+                    chapterTitle = chapter.title,
+                    chapterNumber = chapter.chapterNumber,
+                    lastPageIndex = pageIndex,
+                    totalPages = totalPages,
+                    lastReadAt = now
+                )
+            )
+            recalculateMangaCountersInternal(mangaId)
+        }
+    }
+
+    suspend fun clearNewChapters(mangaId: String) = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            db.chapterDao().clearNewFlagForManga(mangaId)
+            db.mangaDao().clearNewChapters(mangaId)
+        }
     }
 
     suspend fun setChapterRead(mangaId: String, chapterId: String, isRead: Boolean) =
@@ -749,11 +823,11 @@ class MangaRepository(
     }
 
     suspend fun deleteHistoryEntry(mangaId: String) = withContext(Dispatchers.IO) {
-        db.historyDao().deleteHistoryForManga(mangaId)
+        db.readingHistoryDao().deleteByMangaId(mangaId)
     }
 
     suspend fun clearReadingHistory() = withContext(Dispatchers.IO) {
-        db.historyDao().clearHistory()
+        db.readingHistoryDao().clearAll()
     }
 
     // --- Downloads ---
@@ -948,16 +1022,35 @@ class MangaRepository(
         return manga
     }
 
-    suspend fun recalculateMangaCounters(mangaId: String, updatedAt: Long? = null) = withContext(Dispatchers.IO) {
-        recalculateMangaCountersInternal(mangaId, updatedAt)
+    suspend fun recalculateMangaCounters(
+        mangaId: String,
+        updatedAt: Long? = null,
+        newChaptersAddedAt: Long? = null
+    ) = withContext(Dispatchers.IO) {
+        recalculateMangaCountersInternal(mangaId, updatedAt, newChaptersAddedAt)
     }
 
-    private suspend fun recalculateMangaCountersInternal(mangaId: String, updatedAt: Long? = null) {
+    private fun isLatestChapter(target: ChapterEntity, chapters: List<ChapterEntity>): Boolean {
+        if (chapters.isEmpty()) return false
+        val latest = chapters.maxWithOrNull(
+            compareBy<ChapterEntity> { it.chapterNumber }
+                .thenBy { it.uploadedAt }
+                .thenBy { it.discoveredAt }
+                .thenBy { it.id }
+        ) ?: return false
+        return latest.id == target.id
+    }
+
+    private suspend fun recalculateMangaCountersInternal(
+        mangaId: String,
+        updatedAt: Long? = null,
+        newChaptersAddedAt: Long? = null
+    ) {
         val chapters = db.chapterDao().getChaptersForManga(mangaId)
         val unread = chapters.count { !it.isRead }
         val downloaded = chapters.count { it.isDownloaded }
+        val manga = db.mangaDao().getManga(mangaId) ?: return
         if (updatedAt != null) {
-            val manga = db.mangaDao().getManga(mangaId) ?: return
             db.mangaDao().updateCounters(
                 mangaId = mangaId,
                 unreadCount = unread,
@@ -971,6 +1064,26 @@ class MangaRepository(
                 unreadCount = unread,
                 totalChapters = chapters.size,
                 downloadedCount = downloaded
+            )
+        }
+
+        val activeNewUnread = if (manga.inLibrary && ReadingStatusRules.shouldCheckForUpdates(manga.readingStatusEnum)) {
+            chapters.count { it.isNew && !it.isRead }
+        } else {
+            0
+        }
+        val resolvedLastNewAt = when {
+            activeNewUnread <= 0 -> 0L
+            newChaptersAddedAt != null && newChaptersAddedAt > 0L -> maxOf(manga.lastNewChapterAt, newChaptersAddedAt)
+            manga.lastNewChapterAt > 0L -> manga.lastNewChapterAt
+            else -> chapters.filter { it.isNew && !it.isRead }.maxOfOrNull { it.discoveredAt }
+                ?: System.currentTimeMillis()
+        }
+        if (manga.newChaptersCount != activeNewUnread || manga.lastNewChapterAt != resolvedLastNewAt) {
+            db.mangaDao().updateNewChaptersState(
+                mangaId = mangaId,
+                newChaptersCount = activeNewUnread,
+                lastNewChapterAt = resolvedLastNewAt
             )
         }
     }

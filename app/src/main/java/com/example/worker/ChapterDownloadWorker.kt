@@ -161,15 +161,39 @@ class ChapterDownloadWorker(
                         putAll(source.headers)
                         putAll(page.headers)
                     }
-                    container.networkClient.executeRaw(page.imageUrl, mergedHeaders).use { resp ->
-                        val body = resp.body ?: throw IllegalStateException("Imagem vazia.")
-                        val copiedBytes = FileOutputStream(tmpFile).use { fos ->
-                            body.byteStream().copyTo(fos)
-                        }
-                        if (copiedBytes <= 0L) {
+                    val refererFallback = task.chapterUrl.takeIf {
+                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                    } ?: "${source.baseUrl.trimEnd('/')}/"
+                    val candidates = listOf(page.imageUrl) + page.fallbackImageUrls
+                    var downloaded = false
+                    var lastErr: Exception? = null
+                    for (candidate in candidates) {
+                        try {
+                            container.networkClient.executeImageRaw(
+                                url = candidate,
+                                headers = mergedHeaders,
+                                refererFallback = refererFallback
+                            ).use { resp ->
+                                val body = resp.body ?: throw IllegalStateException("Imagem vazia.")
+                                val copiedBytes = FileOutputStream(tmpFile).use { fos ->
+                                    body.byteStream().copyTo(fos)
+                                }
+                                if (copiedBytes <= 0L) {
+                                    tmpFile.delete()
+                                    throw IllegalStateException("Imagem corrompida (0 bytes).")
+                                }
+                            }
+                            downloaded = true
+                            break
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
                             tmpFile.delete()
-                            throw IllegalStateException("Imagem corrompida (0 bytes).")
+                            lastErr = e
                         }
+                    }
+                    if (!downloaded) {
+                        throw (lastErr ?: IllegalStateException("Falha ao baixar imagem da página ${idx + 1}."))
                     }
                     if (outFile.exists()) outFile.delete()
                     if (!tmpFile.renameTo(outFile)) {

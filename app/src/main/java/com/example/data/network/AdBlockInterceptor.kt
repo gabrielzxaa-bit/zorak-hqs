@@ -10,10 +10,18 @@ class AdBlockInterceptor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val request = chain.request()
+        val original = chain.request()
+        val skipAdBlock = original.header(NetworkClient.HEADER_SKIP_ADBLOCK) != null
+        val request = if (skipAdBlock) {
+            original.newBuilder()
+                .removeHeader(NetworkClient.HEADER_SKIP_ADBLOCK)
+                .build()
+        } else {
+            original
+        }
         val host = request.url.host
 
-        if (adBlockEngine.shouldBlockHost(host)) {
+        if (!skipAdBlock && adBlockEngine.shouldBlockHost(host)) {
             adBlockEngine.recordBlock()
             return Response.Builder()
                 .request(request)

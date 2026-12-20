@@ -304,6 +304,18 @@ class PageImageProcessor(
         )
     }
 
+    fun evictPage(imageUrl: String) {
+        if (imageUrl.isBlank()) return
+        rawBytesCache.remove(imageUrl)
+        widePageMap.remove(imageUrl)
+        val prefix = "$imageUrl|"
+        bitmapCache.snapshot().keys.forEach { key ->
+            if (key.startsWith(prefix)) {
+                bitmapCache.remove(key)
+            }
+        }
+    }
+
     fun clearMemoryCache() {
         bitmapCache.evictAll()
         rawBytesCache.evictAll()
@@ -319,7 +331,8 @@ class PageImageProcessor(
 
     private fun fetchImageBytes(page: SourcePage): ByteArray? {
         if (!page.isLocalFile) {
-            rawBytesCache.get(page.imageUrl)?.let { return it }
+            rawBytesCache.get(page.imageUrl)?.takeIf { isValidImageBytes(it) }?.let { return it }
+            rawBytesCache.remove(page.imageUrl)
         }
         return try {
             val bytes = if (page.isLocalFile) {
@@ -331,10 +344,17 @@ class PageImageProcessor(
                 // URL principal e, se falhar, alternativas (ex.: MangaDex data-saver).
                 for (candidate in listOf(page.imageUrl) + page.fallbackImageUrls) {
                     try {
-                        downloaded = networkClient.executeRaw(candidate, page.headers).use { response ->
-                            response.body?.bytes()
+                        val attemptBytes = networkClient.executeImageRaw(candidate, page.headers).use { response ->
+                            if (NetworkClient.isLikelyNonImageContentType(response.header("Content-Type"))) {
+                                null
+                            } else {
+                                response.body?.bytes()
+                            }
                         }
-                        if (downloaded != null && downloaded.isNotEmpty()) break
+                        if (attemptBytes != null && attemptBytes.isNotEmpty() && isValidImageBytes(attemptBytes)) {
+                            downloaded = attemptBytes
+                            break
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
@@ -344,7 +364,9 @@ class PageImageProcessor(
                 if (downloaded == null && lastError != null) throw lastError
                 downloaded
             }
-            if (bytes != null && !page.isLocalFile && bytes.size <= MAX_CACHED_RAW_BYTES) {
+            if (bytes != null && bytes.isNotEmpty() && !page.isLocalFile &&
+                bytes.size <= MAX_CACHED_RAW_BYTES && isValidImageBytes(bytes)
+            ) {
                 rawBytesCache.put(page.imageUrl, bytes)
             }
             bytes
@@ -353,6 +375,13 @@ class PageImageProcessor(
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun isValidImageBytes(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        return bounds.outWidth > 0 && bounds.outHeight > 0
     }
 
     private fun decodeDownsampled(bytes: ByteArray): Bitmap? {

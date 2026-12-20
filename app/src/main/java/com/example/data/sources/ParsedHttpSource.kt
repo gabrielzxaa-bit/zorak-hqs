@@ -1,6 +1,9 @@
 package com.example.data.sources
 
+import com.example.data.network.AntiBotChallengeException
+import com.example.data.network.HttpStatusException
 import com.example.data.network.NetworkClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -85,12 +88,109 @@ abstract class ParsedHttpSource(
 
     override suspend fun getPageUrls(chapterUrl: String): List<SourcePage> = withContext(Dispatchers.IO) {
         val resolved = resolveUrl(chapterUrl)
-        val doc = fetchDocument(resolved)
-        parsePageUrls(doc, resolved)
+        val htmlHeaders = buildHtmlRequestHeaders()
+        var directHttpFailure: HttpStatusException? = null
+        var rawHtml: String? = null
+
+        try {
+            rawHtml = networkClient.executeGet(resolved, htmlHeaders)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: HttpStatusException) {
+            if (!e.requiresWebViewBypass) throw e
+            directHttpFailure = e
+        }
+
+        val directWasChallenge = rawHtml != null && NetworkClient.isAntiBotChallengeHtml(rawHtml)
+        if (rawHtml != null && !directWasChallenge) {
+            val doc = Jsoup.parse(rawHtml, resolved)
+            val directPages = parsePagesWithScriptFallback(doc, resolved)
+            if (directPages.isNotEmpty()) {
+                return@withContext directPages
+            }
+        }
+
+        // Fallback via WebView offscreen para obter DOM pós-JS e cookies de sessão / anti-bot
+        val fetcher = networkClient.webViewHtmlFetcher
+        if (fetcher != null) {
+            val rendered = try {
+                fetcher.fetchRenderedHtml(
+                    url = resolved,
+                    headers = htmlHeaders,
+                    timeoutMs = NetworkClient.DEFAULT_WEBVIEW_TIMEOUT_MS
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }
+
+            if (rendered != null) {
+                if (rendered.isChallengePage) {
+                    throw AntiBotChallengeException(
+                        challengeUrl = resolved,
+                        httpCode = directHttpFailure?.code
+                    )
+                }
+                if (rendered.html.isNotBlank()) {
+                    val renderedDoc = Jsoup.parse(rendered.html, rendered.finalUrl.ifBlank { resolved })
+                    val renderedPages = parsePagesWithScriptFallback(renderedDoc, resolved)
+                    if (renderedPages.isNotEmpty()) {
+                        return@withContext renderedPages
+                    }
+                }
+            }
+
+            if (directHttpFailure != null || directWasChallenge) {
+                throw AntiBotChallengeException(
+                    challengeUrl = resolved,
+                    httpCode = directHttpFailure?.code
+                )
+            }
+        } else {
+            if (directHttpFailure != null) throw directHttpFailure
+            if (directWasChallenge) {
+                throw AntiBotChallengeException(challengeUrl = resolved)
+            }
+        }
+
+        emptyList()
+    }
+
+    protected open fun pageHeadersForChapter(chapterUrl: String): Map<String, String> {
+        val referer = if (chapterUrl.startsWith("http://", ignoreCase = true) ||
+            chapterUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            chapterUrl
+        } else {
+            "${baseUrl.trimEnd('/')}/"
+        }
+        return NetworkClient.buildImageHeaders(
+            baseHeaders = headers + ("Referer" to referer),
+            refererFallback = referer,
+            userAgent = networkClient.effectiveUserAgent(),
+            includeAdBlockBypass = false
+        )
+    }
+
+    protected fun parsePagesWithScriptFallback(document: Document, chapterUrl: String): List<SourcePage> {
+        val cssPages = parsePageUrls(document, chapterUrl)
+        if (cssPages.isNotEmpty()) return cssPages
+        val scriptUrls = ScriptPageExtractor.extractImageUrls(document, chapterUrl)
+        if (scriptUrls.isEmpty()) return emptyList()
+        val pageHeaders = pageHeadersForChapter(chapterUrl)
+        return scriptUrls.mapIndexed { idx, imgUrl ->
+            SourcePage(index = idx, imageUrl = imgUrl, headers = pageHeaders)
+        }
+    }
+
+    private fun buildHtmlRequestHeaders(): Map<String, String> {
+        val hasAccept = headers.keys.any { it.equals("Accept", ignoreCase = true) }
+        return if (hasAccept) headers else headers + ("Accept" to NetworkClient.HTML_ACCEPT_HEADER)
     }
 
     protected fun fetchDocument(url: String): Document {
-        val html = networkClient.executeGet(url, headers)
+        val html = networkClient.executeGet(url, buildHtmlRequestHeaders())
         return Jsoup.parse(html, url)
     }
 

@@ -1,34 +1,22 @@
 package com.example.ui.screens.legal
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,15 +24,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -55,34 +39,16 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
-import com.example.data.local.AppPreferences
-import com.example.data.local.PixDonationData
-import com.example.data.local.UserSettings
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.AppConstants
-import com.example.util.PixPayloadGenerator
-import com.example.util.QrCodeGenerator
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -364,320 +330,4 @@ private fun LegalDocumentCard(
             }
         }
     }
-}
-
-@Composable
-fun DonationCard(
-    onCopiedMessage: (String) -> Unit,
-    onOpenDetails: (() -> Unit)? = null,
-    donationPix: PixDonationData = PixDonationData(),
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val pixEmvPayload = remember(donationPix) {
-        PixPayloadGenerator.generatePixCopiaECola(
-            pixKey = donationPix.pixKey,
-            recipientName = donationPix.recipientName,
-            city = donationPix.city
-        )
-    }
-
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            MaterialTheme.colorScheme.surface
-                        )
-                    )
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiary,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Box(modifier = Modifier.padding(8.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Favorite,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Apoiar o ${AppConstants.APP_NAME} (Pix)",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${AppConstants.CREATOR_NAME} • ${donationPix.pixKeyType}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Chave Pix (${donationPix.pixKeyType}):",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Text(
-                        text = donationPix.pixKey,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("pix_key_value")
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        copyToClipboard(context, "Chave Pix Zorak HQs", donationPix.pixKey)
-                        onCopiedMessage("Chave Pix copiada para a área de transferência!")
-                    },
-                    modifier = Modifier.weight(1f).testTag("pix_copy_key_button")
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Copiar Chave Pix", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                Button(
-                    onClick = {
-                        copyToClipboard(context, "Pix Copia e Cola Zorak HQs", pixEmvPayload)
-                        onCopiedMessage("Código EMV Pix Copia e Cola copiado!")
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiary,
-                        contentColor = MaterialTheme.colorScheme.onTertiary
-                    ),
-                    modifier = Modifier.weight(1f).testTag("pix_copy_emv_button")
-                ) {
-                    Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Copia e Cola", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-
-            if (onOpenDetails != null) {
-                OutlinedButton(
-                    onClick = onOpenDetails,
-                    modifier = Modifier.fillMaxWidth().testTag("pix_open_support_screen")
-                ) {
-                    Text("Ver QR Code e Pix Copia e Cola")
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-
-            Text(
-                text = "O Zorak HQs é gratuito e sem fins lucrativos. Qualquer contribuição via Pix é uma doação estritamente voluntária destinada apenas a apoiar o desenvolvedor na manutenção técnica do aplicativo. Doações não representam compra, assinatura, pagamento por acesso a HQs/mangás nem concedem privilégios sobre conteúdos de terceiros.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SupportDeveloperScreen(
-    preferences: AppPreferences? = null,
-    onBack: () -> Unit
-) {
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val settingsState = if (preferences != null) {
-        preferences.settingsFlow.collectAsStateWithLifecycle(initialValue = UserSettings())
-    } else {
-        null
-    }
-    val donationPix = settingsState?.value?.donationPix ?: PixDonationData()
-    val pixEmvPayload = remember(donationPix) {
-        PixPayloadGenerator.generatePixCopiaECola(
-            pixKey = donationPix.pixKey,
-            recipientName = donationPix.recipientName,
-            city = donationPix.city
-        )
-    }
-    val qrMatrix = remember(pixEmvPayload) {
-        QrCodeGenerator.encodeMatrix(pixEmvPayload)
-    }
-
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("Apoiar o ${AppConstants.APP_NAME}", style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("support_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            item {
-                DonationCard(
-                    donationPix = donationPix,
-                    onCopiedMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                )
-            }
-            if (qrMatrix != null) {
-                item {
-                    Card(
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.QrCode2,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary
-                                )
-                                Text(
-                                    text = "QR Code Pix (EMV BR Code)",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            }
-                            Surface(
-                                color = Color.White,
-                                shape = MaterialTheme.shapes.medium,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Box(modifier = Modifier.padding(14.dp)) {
-                                    Canvas(
-                                        modifier = Modifier
-                                            .size(216.dp)
-                                            .testTag("pix_qr_code")
-                                            .semantics {
-                                                contentDescription = "QR Code Pix para apoio voluntário ao ${AppConstants.APP_NAME}"
-                                            }
-                                    ) {
-                                        val matrixWidth = qrMatrix.width
-                                        val matrixHeight = qrMatrix.height
-                                        val cellWidth = size.width / matrixWidth.toFloat()
-                                        val cellHeight = size.height / matrixHeight.toFloat()
-                                        val moduleColor = Color(0xFF16100E)
-                                        for (y in 0 until matrixHeight) {
-                                            for (x in 0 until matrixWidth) {
-                                                if (qrMatrix.get(x, y)) {
-                                                    drawRect(
-                                                        color = moduleColor,
-                                                        topLeft = Offset(x * cellWidth, y * cellHeight),
-                                                        size = Size(cellWidth + 0.5f, cellHeight + 0.5f)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "Escaneie com o aplicativo do seu banco para realizar uma doação voluntária no valor que desejar.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-                            Text("Payload EMV Pix Copia e Cola (CRC16-CCITT)", style = MaterialTheme.typography.titleSmall)
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = pixEmvPayload,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .padding(12.dp)
-                                    .testTag("pix_emv_payload")
-                            )
-                        }
-                        Text(
-                            text = "Recebedor: ${donationPix.recipientName} • Cidade: ${donationPix.city}\nContato técnico: ${AppConstants.CONTACT_EMAIL}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.testTag("pix_recipient_info")
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun copyToClipboard(context: Context, label: String, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
 }

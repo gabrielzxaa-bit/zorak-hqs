@@ -224,9 +224,13 @@ class V120RankingAndAdultFilterTest {
                 v1Db.close()
             }
 
-            // Open with Room v2 + MIGRATION_1_2
+            // Open with Room + full migration chain 1 -> 2 -> 3 -> 4
             val migratedDb = Room.databaseBuilder(context, TomoBirdDatabase::class.java, dbName)
-                .addMigrations(TomoBirdDatabase.MIGRATION_1_2, TomoBirdDatabase.MIGRATION_2_3)
+                .addMigrations(
+                    TomoBirdDatabase.MIGRATION_1_2,
+                    TomoBirdDatabase.MIGRATION_2_3,
+                    TomoBirdDatabase.MIGRATION_3_4
+                )
                 .allowMainThreadQueries()
                 .build()
 
@@ -406,15 +410,18 @@ class V120RankingAndAdultFilterTest {
                 )
             )
         )
-        db.historyDao().upsertHistory(
+        db.readingHistoryDao().upsert(
             ReadingHistoryEntity(
                 mangaId = adult.id,
+                sourceId = "src",
+                mangaUrl = adult.url,
                 mangaTitle = adult.title,
                 mangaCoverUrl = "",
-                sourceId = "src",
                 chapterId = "c::adult",
+                chapterUrl = "c2",
                 chapterTitle = "Cap 1",
-                pageIndex = 0,
+                chapterNumber = 1f,
+                lastPageIndex = 0,
                 totalPages = 10
             )
         )
@@ -619,7 +626,7 @@ class V120RankingAndAdultFilterTest {
         assertTrue(parsedProd.ranking?.enabled == true)
         assertEquals(AppConstants.DEFAULT_RANKING_API_URL, parsedProd.ranking?.apiBaseUrl)
 
-        // Execute update_manifest.py on a temporary copy and confirm ranking + donation stay preserved
+        // Execute update_manifest.py on a temporary copy and confirm ranking stays preserved without donation
         val tempManifest = File.createTempFile("zorak_manifest_test_", ".json")
         try {
             tempManifest.writeText(prodManifest.readText(Charsets.UTF_8), Charsets.UTF_8)
@@ -649,7 +656,6 @@ class V120RankingAndAdultFilterTest {
                 AppConstants.DEFAULT_RANKING_API_URL,
                 rankingObj?.get("apiBaseUrl")?.jsonPrimitive?.content
             )
-            assertNotNull("Bloco donation deve ser preservado", updatedRoot["donation"]?.jsonObject)
             assertEquals(10200, updatedRoot["app"]?.jsonObject?.get("versionCode")?.jsonPrimitive?.content?.toInt())
         } finally {
             tempManifest.delete()

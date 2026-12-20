@@ -98,7 +98,6 @@ import com.example.data.network.DnsProviderFactory
 import com.example.data.repository.BackupImportSummary
 import com.example.data.repository.StorageManager
 import com.example.data.repository.StorageStats
-import com.example.ui.screens.legal.DonationCard
 import com.example.ui.theme.AppThemeMode
 import com.example.util.AppConstants
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -378,7 +377,6 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenSourceManager: () -> Unit,
     onOpenLegal: (initialTab: Int) -> Unit,
-    onOpenSupport: () -> Unit,
     onBack: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -1162,16 +1160,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Apoio Voluntário via Pix
-            item(key = "pix_support") {
-                DonationCard(
-                    donationPix = settings.donationPix,
-                    onCopiedMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                    onOpenDetails = onOpenSupport
-                )
-            }
-
-            // 8. Sobre, Termos e Privacidade
+            // 7. Sobre, Termos e Privacidade
             item(key = "about_legal") {
                 SettingsSectionCard(title = "Sobre, Termos e Privacidade", icon = Icons.Default.Gavel) {
                     Text(

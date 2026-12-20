@@ -10,7 +10,6 @@ import com.example.data.network.DnsProvider
 import com.example.data.network.NetworkClient
 import com.example.data.sources.SourceRegistry
 import com.example.data.update.AppUpdateManager
-import com.example.data.update.DonationConfig
 import com.example.data.update.UpdateDialogState
 import com.example.data.update.UpdateManifestParser
 import com.example.util.AppConstants
@@ -435,92 +434,38 @@ class AppUpdateSystemTest {
     }
 
     @Test
-    fun `donation config validation enforces Pix key, name 25 chars, city 15 chars and EMV limits`() {
-        val valid = DonationConfig(
-            pixKey = "02364a25-ffac-492b-b03a-bfc9159e4559",
-            pixKeyType = "Chave Aleatória",
-            recipientName = "Gabriel",
-            city = "SAO PAULO"
-        )
-        assertNotNull(valid.validatedOrNull())
+    fun `manifest parser and update check ignore legacy donation block without crashing`() = runTest {
+        val legacyManifestJson = """
+            {
+              "schemaVersion": 1,
+              "app": {
+                "versionCode": 10000,
+                "versionName": "1.0.0",
+                "mandatory": false,
+                "changelog": "Sem novidades",
+                "apkUrl": "",
+                "sha256": ""
+              },
+              "sources": {
+                "version": 1,
+                "changelog": "Fontes",
+                "url": "https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/sources.json"
+              },
+              "donation": {
+                "pixKey": "legacy-key@example.com",
+                "pixKeyType": "E-mail",
+                "recipientName": "Legacy",
+                "city": "SAO PAULO"
+              }
+            }
+        """.trimIndent()
 
-        // Boundary lengths accepted
-        assertNotNull(
-            DonationConfig(
-                pixKey = "a".repeat(77),
-                pixKeyType = "Email",
-                recipientName = "A".repeat(25),
-                city = "B".repeat(15)
-            ).validatedOrNull()
-        )
-
-        // Invalid cases rejected
-        assertNull(valid.copy(pixKey = "   ").validatedOrNull())
-        assertNull(valid.copy(pixKey = "a".repeat(78)).validatedOrNull()) // Exceeds EMV field 26 limit (99 bytes)
-        assertNull(valid.copy(pixKeyType = "").validatedOrNull())
-        assertNull(valid.copy(recipientName = "").validatedOrNull())
-        assertNull(valid.copy(recipientName = "N".repeat(26)).validatedOrNull())
-        assertNull(valid.copy(recipientName = "!!!").validatedOrNull())
-        assertNull(valid.copy(city = "").validatedOrNull())
-        assertNull(valid.copy(city = "C".repeat(16)).validatedOrNull())
-        assertNull(valid.copy(city = "@@@").validatedOrNull())
-    }
-
-    @Test
-    fun `remote donation sync falls back to AppConstants, persists valid updates, and preserves valid data when invalid or absent`() = runTest {
-        // 1. Default fallback to AppConstants before any remote sync
-        val initialPix = preferences.settingsFlow.first().donationPix
-        assertEquals(AppConstants.PIX_KEY, initialPix.pixKey)
-        assertEquals(AppConstants.PIX_KEY_TYPE, initialPix.pixKeyType)
-        assertEquals(AppConstants.PIX_RECIPIENT_NAME, initialPix.recipientName)
-        assertEquals(AppConstants.PIX_CITY, initialPix.city)
+        val parsed = UpdateManifestParser.parse(legacyManifestJson)
+        assertEquals(10000, parsed.app?.versionCode)
+        assertEquals(1, parsed.sources?.version)
 
         val server = MockWebServer()
-        // Response 1: valid remote donation update (no app/sources/adblock bump required)
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "schemaVersion": 1,
-                  "app": { "versionCode": 10000, "versionName": "1.0.0", "apkUrl": "", "sha256": "" },
-                  "donation": {
-                    "pixKey": "apoio@zorakhqs.example",
-                    "pixKeyType": "E-mail",
-                    "recipientName": "Zorak Dev Team",
-                    "city": "CURITIBA"
-                  }
-                }
-                """.trimIndent()
-            )
-        )
-        // Response 2: invalid donation (recipientName > 25 chars and city > 15 chars)
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "schemaVersion": 1,
-                  "app": { "versionCode": 10000, "versionName": "1.0.0", "apkUrl": "", "sha256": "" },
-                  "donation": {
-                    "pixKey": "invalido@example.com",
-                    "pixKeyType": "E-mail",
-                    "recipientName": "Nome Muito Longo Com Mais De Vinte E Cinco Caracteres",
-                    "city": "CIDADE MUITO LONGA DEMAIS"
-                  }
-                }
-                """.trimIndent()
-            )
-        )
-        // Response 3: donation block completely absent
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "schemaVersion": 1,
-                  "app": { "versionCode": 10000, "versionName": "1.0.0", "apkUrl": "", "sha256": "" }
-                }
-                """.trimIndent()
-            )
-        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(legacyManifestJson))
         server.start()
         try {
             val manager = AppUpdateManager(
@@ -533,36 +478,15 @@ class AppUpdateSystemTest {
                 currentVersionNameProvider = { "1.0.0" },
                 manifestUrlProvider = { server.url("/update-manifest.json").toString() }
             )
-
-            // Sync 1: valid remote donation persisted
-            assertTrue(manager.checkForUpdates(manual = false).isSuccess)
-            val updatedPix = preferences.settingsFlow.first().donationPix
-            assertEquals("apoio@zorakhqs.example", updatedPix.pixKey)
-            assertEquals("E-mail", updatedPix.pixKeyType)
-            assertEquals("Zorak Dev Team", updatedPix.recipientName)
-            assertEquals("CURITIBA", updatedPix.city)
-
-            // Sync 2: invalid donation must be ignored without overwriting valid persisted data
-            assertTrue(manager.checkForUpdates(manual = false).isSuccess)
-            val afterInvalid = preferences.settingsFlow.first().donationPix
-            assertEquals("apoio@zorakhqs.example", afterInvalid.pixKey)
-            assertEquals("Zorak Dev Team", afterInvalid.recipientName)
-            assertEquals("CURITIBA", afterInvalid.city)
-
-            // Sync 3: absent donation must be ignored without overwriting valid persisted data
-            assertTrue(manager.checkForUpdates(manual = false).isSuccess)
-            val afterAbsent = preferences.settingsFlow.first().donationPix
-            assertEquals("apoio@zorakhqs.example", afterAbsent.pixKey)
-            assertEquals("E-mail", afterAbsent.pixKeyType)
-            assertEquals("Zorak Dev Team", afterAbsent.recipientName)
-            assertEquals("CURITIBA", afterAbsent.city)
+            val result = manager.checkForUpdates(manual = false)
+            assertTrue(result.isSuccess)
         } finally {
             server.shutdown()
         }
     }
 
     @Test
-    fun `root OTA files exist, parse cleanly and match repository URLs and AppConstants donation`() {
+    fun `root OTA files exist, parse cleanly and match repository URLs`() {
         val repoRoot = File("..").canonicalFile
         val manifestFile = File(repoRoot, "update-manifest.json")
         val sourcesFile = File(repoRoot, "sources.json")
@@ -583,13 +507,6 @@ class AppUpdateSystemTest {
             "https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/adblock-hosts.txt",
             manifest.adblock?.url
         )
-
-        val donation = manifest.donation?.validatedOrNull()
-        assertNotNull("Root manifest donation block must be present and valid", donation)
-        assertEquals(AppConstants.PIX_KEY, donation?.pixKey)
-        assertEquals(AppConstants.PIX_KEY_TYPE, donation?.pixKeyType)
-        assertEquals(AppConstants.PIX_RECIPIENT_NAME, donation?.recipientName)
-        assertEquals(AppConstants.PIX_CITY, donation?.city)
 
         val adblockDomains = AdBlockEngine.parseHostsText(adblockFile.readText(Charsets.UTF_8))
         assertTrue("Root adblock-hosts.txt must contain domains", adblockDomains.size >= 50)

@@ -338,10 +338,10 @@ class LibraryDownloadsAndStorageTest {
             assertEquals("target_src::$baseUrl/ch/2", bookmarks.first().chapterId)
             assertEquals("Capítulo 2", bookmarks.first().chapterTitle)
 
-            val history = db.historyDao().getAllHistory()
+            val history = db.readingHistoryDao().getAllHistory()
             assertEquals(1, history.size)
             assertEquals(newMangaId, history.first().mangaId)
-            assertEquals(7, history.first().pageIndex)
+            assertEquals(7, history.first().lastPageIndex)
         } finally {
             server.shutdown()
         }

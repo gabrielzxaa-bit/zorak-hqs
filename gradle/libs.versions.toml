@@ -28,7 +28,6 @@ kotlinxSerializationJson = "1.8.0"
 jsoup = "1.18.3"
 workRuntimeKtx = "2.10.0"
 documentfile = "1.0.1"
-zxingCore = "3.5.3"
 
 
 [libraries]
@@ -70,7 +69,6 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntimeKtx" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
-zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 
 [plugins]

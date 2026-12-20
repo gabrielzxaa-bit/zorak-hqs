@@ -86,6 +86,7 @@ import com.example.data.sources.SearchFilters
 import com.example.data.sources.SourceManga
 import com.example.ui.components.AdultContentBadge
 import com.example.ui.components.MangaCoverImage
+import com.example.ui.components.NewChaptersBadge
 import com.example.ui.components.SourceErrorCard
 import com.example.ui.components.WebViewBypassDialog
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -189,6 +190,9 @@ class MangaDetailViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MangaDetailUiState())
 
     init {
+        viewModelScope.launch {
+            container.repository.recalculateMangaCounters(mangaId)
+        }
         syncFromSource()
     }
 
@@ -238,6 +242,13 @@ class MangaDetailViewModel(
     fun toggleChapterRead(chapter: ChapterEntity) {
         viewModelScope.launch {
             container.repository.setChapterRead(mangaId, chapter.id, !chapter.isRead)
+        }
+    }
+
+    fun clearNewChapters() {
+        viewModelScope.launch {
+            container.repository.clearNewChapters(mangaId)
+            _events.emit(DetailSnackbarEvent("Capítulos novos marcados como vistos."))
         }
     }
 
@@ -784,26 +795,52 @@ fun MangaDetailScreen(
                             Text(if (state.sortDescending) "Mais recentes ↓" else "Crescente ↑")
                         }
                     }
-                    if (state.totalCount > 0) {
+                    if (state.totalCount > 0 || manga.newChaptersCount > 0) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilledTonalButton(
-                                onClick = viewModel::toggleMarkAllChaptersRead,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("detail_mark_all_read_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (state.allChaptersRead) Icons.Default.RemoveDone else Icons.Default.DoneAll,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (state.allChaptersRead) "Desmarcar todos" else "Marcar todos como lidos",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                            if (manga.newChaptersCount > 0) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    NewChaptersBadge(
+                                        count = manga.newChaptersCount,
+                                        compact = false
+                                    )
+                                    TextButton(
+                                        onClick = viewModel::clearNewChapters,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("detail_clear_new_chapters_button")
+                                    ) {
+                                        Text(
+                                            text = "Limpar novos",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.width(1.dp))
+                            }
+                            if (state.totalCount > 0) {
+                                FilledTonalButton(
+                                    onClick = viewModel::toggleMarkAllChaptersRead,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("detail_mark_all_read_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.allChaptersRead) Icons.Default.RemoveDone else Icons.Default.DoneAll,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (state.allChaptersRead) "Desmarcar todos" else "Marcar todos como lidos",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
                         }
                     }

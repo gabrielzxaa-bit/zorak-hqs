@@ -160,7 +160,6 @@ class AppUpdateManager(
 
             val rawJson = executeLightweightGet(manifestUrl)
             val manifest = UpdateManifestParser.parse(rawJson)
-            syncDonationConfig(manifest.donation)
             syncRankingOtaConfig(manifest.ranking)
             val availability = UpdateManifestParser.evaluate(
                 manifest = manifest,
@@ -187,14 +186,6 @@ class AppUpdateManager(
         } finally {
             _isChecking.value = false
         }
-    }
-
-    /**
-     * Validates and persists optional remote Pix donation config from the manifest.
-     * Invalid or absent configs are ignored without overwriting previously persisted valid data.
-     */
-    suspend fun syncDonationConfig(donation: DonationConfig?): Boolean = withContext(Dispatchers.IO) {
-        preferences.saveDonationConfig(donation)
     }
 
     /**

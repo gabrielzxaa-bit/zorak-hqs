@@ -13,7 +13,6 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.network.AdBlockEngine
 import com.example.data.network.DnsProvider
-import com.example.data.update.DonationConfig
 import com.example.data.update.RankingOtaConfig
 import com.example.ui.theme.AppThemeMode
 import com.example.util.AppConstants
@@ -50,13 +49,6 @@ enum class OrientationLock(val label: String) {
     PORTRAIT("Retrato"),
     LANDSCAPE("Paisagem")
 }
-
-data class PixDonationData(
-    val pixKey: String = AppConstants.PIX_KEY,
-    val pixKeyType: String = AppConstants.PIX_KEY_TYPE,
-    val recipientName: String = AppConstants.PIX_RECIPIENT_NAME,
-    val city: String = AppConstants.PIX_CITY
-)
 
 data class RankingIdentity(
     val readerId: String,
@@ -101,7 +93,6 @@ data class UserSettings(
     val installedAdblockVersion: Int = 0,
     val autoCheckUpdatesOnStart: Boolean = true,
     val ignoredAppVersionCode: Int = 0,
-    val donationPix: PixDonationData = PixDonationData(),
     val allowAdultContent: Boolean = false,
     val discreetAdultMode: Boolean = false,
     val rankingEnabled: Boolean = true,
@@ -156,10 +147,6 @@ class AppPreferences(private val context: Context) {
         val INSTALLED_ADBLOCK_VERSION = intPreferencesKey("installed_adblock_version")
         val AUTO_CHECK_UPDATES_ON_START = booleanPreferencesKey("auto_check_updates_on_start")
         val IGNORED_APP_VERSION_CODE = intPreferencesKey("ignored_app_version_code")
-        val DONATION_PIX_KEY = stringPreferencesKey("donation_pix_key")
-        val DONATION_PIX_KEY_TYPE = stringPreferencesKey("donation_pix_key_type")
-        val DONATION_RECIPIENT_NAME = stringPreferencesKey("donation_recipient_name")
-        val DONATION_CITY = stringPreferencesKey("donation_city")
         val ALLOW_ADULT_CONTENT = booleanPreferencesKey("allow_adult_content")
         val DISCREET_ADULT_MODE = booleanPreferencesKey("discreet_adult_mode")
         val RANKING_ENABLED = booleanPreferencesKey("ranking_enabled")
@@ -216,12 +203,6 @@ class AppPreferences(private val context: Context) {
             installedAdblockVersion = (prefs[Keys.INSTALLED_ADBLOCK_VERSION] ?: 0).coerceAtLeast(0),
             autoCheckUpdatesOnStart = prefs[Keys.AUTO_CHECK_UPDATES_ON_START] ?: true,
             ignoredAppVersionCode = (prefs[Keys.IGNORED_APP_VERSION_CODE] ?: 0).coerceAtLeast(0),
-            donationPix = resolveDonationPix(
-                pixKey = prefs[Keys.DONATION_PIX_KEY],
-                pixKeyType = prefs[Keys.DONATION_PIX_KEY_TYPE],
-                recipientName = prefs[Keys.DONATION_RECIPIENT_NAME],
-                city = prefs[Keys.DONATION_CITY]
-            ),
             allowAdultContent = prefs[Keys.ALLOW_ADULT_CONTENT] ?: false,
             discreetAdultMode = prefs[Keys.DISCREET_ADULT_MODE] ?: false,
             rankingEnabled = prefs[Keys.RANKING_ENABLED] ?: true,
@@ -356,21 +337,6 @@ class AppPreferences(private val context: Context) {
         )
     }
 
-    /**
-     * Persists remote Pix donation metadata only if every field passes strict EMV validation.
-     * Invalid or null configs are ignored without overwriting previously saved valid values.
-     */
-    suspend fun saveDonationConfig(config: DonationConfig?): Boolean {
-        val valid = config?.validatedOrNull() ?: return false
-        edit { prefs ->
-            prefs[Keys.DONATION_PIX_KEY] = valid.pixKey
-            prefs[Keys.DONATION_PIX_KEY_TYPE] = valid.pixKeyType
-            prefs[Keys.DONATION_RECIPIENT_NAME] = valid.recipientName
-            prefs[Keys.DONATION_CITY] = valid.city
-        }
-        return true
-    }
-
     suspend fun addAdBlockWhitelistDomain(rawDomain: String): Boolean {
         val normalized = AdBlockEngine.normalizeDomain(rawDomain) ?: return false
         edit { prefs ->
@@ -446,29 +412,6 @@ class AppPreferences(private val context: Context) {
         prefs[Keys.AUTO_CHECK_UPDATES_ON_START] = settings.autoCheckUpdatesOnStart
         prefs[Keys.ALLOW_ADULT_CONTENT] = settings.allowAdultContent
         prefs[Keys.DISCREET_ADULT_MODE] = if (settings.allowAdultContent) settings.discreetAdultMode else false
-    }
-
-    private fun resolveDonationPix(
-        pixKey: String?,
-        pixKeyType: String?,
-        recipientName: String?,
-        city: String?
-    ): PixDonationData {
-        if (pixKey == null || pixKeyType == null || recipientName == null || city == null) {
-            return PixDonationData()
-        }
-        val valid = DonationConfig(
-            pixKey = pixKey,
-            pixKeyType = pixKeyType,
-            recipientName = recipientName,
-            city = city
-        ).validatedOrNull() ?: return PixDonationData()
-        return PixDonationData(
-            pixKey = valid.pixKey,
-            pixKeyType = valid.pixKeyType,
-            recipientName = valid.recipientName,
-            city = valid.city
-        )
     }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

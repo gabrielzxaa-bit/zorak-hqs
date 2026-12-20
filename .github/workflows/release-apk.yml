@@ -206,7 +206,7 @@ jobs:
           draft: false
           prerelease: false
 
-      - name: Update update-manifest.json on main preserving donation and OTA blocks
+      - name: Update update-manifest.json on main preserving OTA blocks
         shell: bash
         env:
           MANIFEST_CHANGELOG: ${{ steps.version.outputs.changelog }}

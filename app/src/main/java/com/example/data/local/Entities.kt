@@ -32,7 +32,9 @@ data class MangaEntity(
     val totalChapters: Int = 0,
     val downloadedCount: Int = 0,
     @ColumnInfo(defaultValue = "0") val isAdult: Boolean = false,
-    @ColumnInfo(name = "reading_status", defaultValue = "'READING'") val readingStatus: String = ReadingStatus.DEFAULT_STORAGE_VALUE
+    @ColumnInfo(name = "reading_status", defaultValue = "'READING'") val readingStatus: String = ReadingStatus.DEFAULT_STORAGE_VALUE,
+    @ColumnInfo(defaultValue = "0") val newChaptersCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val lastNewChapterAt: Long = 0L
 )
 
 @Entity(
@@ -120,18 +122,21 @@ data class SourceConfigEntity(
 
 @Entity(
     tableName = "reading_history",
-    indices = [Index(value = ["readAt"])]
+    indices = [Index(value = ["lastReadAt"])]
 )
 data class ReadingHistoryEntity(
     @PrimaryKey val mangaId: String,
-    val mangaTitle: String,
-    val mangaCoverUrl: String,
     val sourceId: String,
+    val mangaUrl: String = "",
+    val mangaTitle: String,
+    val mangaCoverUrl: String = "",
     val chapterId: String,
+    val chapterUrl: String = "",
     val chapterTitle: String,
-    val pageIndex: Int,
-    val totalPages: Int,
-    val readAt: Long = System.currentTimeMillis()
+    val chapterNumber: Float = -1f,
+    val lastPageIndex: Int = 0,
+    val totalPages: Int = 0,
+    val lastReadAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "ranking_read_events")

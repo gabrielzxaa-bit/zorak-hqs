@@ -43,13 +43,14 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
@@ -104,9 +105,10 @@ import com.example.ui.screens.downloads.DownloadsScreen
 import com.example.ui.screens.downloads.DownloadsViewModel
 import com.example.ui.screens.explore.ExploreScreen
 import com.example.ui.screens.explore.ExploreViewModel
+import com.example.ui.screens.history.HistoryScreen
+import com.example.ui.screens.history.HistoryViewModel
 import com.example.ui.screens.legal.LegalConsentDialog
 import com.example.ui.screens.legal.LegalScreen
-import com.example.ui.screens.legal.SupportDeveloperScreen
 import com.example.ui.screens.library.LibraryScreen
 import com.example.ui.screens.library.LibraryViewModel
 import com.example.ui.screens.ranking.RankingScreen
@@ -139,6 +141,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object LibraryRoute
 @Serializable data object ExploreRoute
 @Serializable data object UpdatesRoute
+@Serializable data object HistoryRoute
 @Serializable data object DownloadsRoute
 @Serializable data object RankingRoute
 @Serializable data object SettingsRoute
@@ -146,7 +149,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class SourceTesterRoute(val sourceId: String)
 @Serializable data class WebViewResolverRoute(val url: String, val title: String = "Resolver Cloudflare")
 @Serializable data class LegalRoute(val initialTab: Int = 0)
-@Serializable data object SupportDeveloperRoute
 @Serializable data class MangaDetailRoute(val mangaId: String)
 @Serializable data class ReaderRoute(val mangaId: String, val chapterId: String, val startPage: Int = 0)
 
@@ -321,13 +323,15 @@ private fun ZorakHqsAppRoot(
 
     val tabs = listOf(
         TopLevelTab(LibraryRoute, "Biblioteca", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
-        TopLevelTab(UpdatesRoute, "Atualizações", Icons.Filled.History, Icons.Outlined.History, "nav_updates"),
+        TopLevelTab(UpdatesRoute, "Atualizações", Icons.Filled.NewReleases, Icons.Outlined.NewReleases, "nav_updates"),
+        TopLevelTab(HistoryRoute, "Histórico", Icons.Rounded.History, Icons.Rounded.History, "nav_history"),
         TopLevelTab(ExploreRoute, "Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore")
     )
 
     val isTopLevel = currentDest?.let { dest ->
         dest.hasRoute<LibraryRoute>() ||
             dest.hasRoute<UpdatesRoute>() ||
+            dest.hasRoute<HistoryRoute>() ||
             dest.hasRoute<ExploreRoute>()
     } ?: true
 
@@ -763,6 +767,18 @@ private fun ZorakHqsAppRoot(
                                 )
                             }
 
+                            composable<HistoryRoute> {
+                                val vm: HistoryViewModel = viewModel(factory = HistoryViewModel.factory(container))
+                                HistoryScreen(
+                                    viewModel = vm,
+                                    onOpenReader = { mangaId, chapterId, page ->
+                                        navController.navigate(ReaderRoute(mangaId, chapterId, page))
+                                    },
+                                    onOpenManga = { mangaId -> navController.navigate(MangaDetailRoute(mangaId)) },
+                                    onOpenDrawer = openDrawer
+                                )
+                            }
+
                             composable<DownloadsRoute> {
                                 val vm: DownloadsViewModel = viewModel(factory = DownloadsViewModel.factory(container))
                                 DownloadsScreen(
@@ -791,7 +807,6 @@ private fun ZorakHqsAppRoot(
                                     viewModel = vm,
                                     onOpenSourceManager = { navController.navigate(SourceManagerRoute) },
                                     onOpenLegal = { tab -> navController.navigate(LegalRoute(tab)) },
-                                    onOpenSupport = { navController.navigate(SupportDeveloperRoute) },
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -827,8 +842,20 @@ private fun ZorakHqsAppRoot(
                                     networkClient = container.networkClient,
                                     adBlockEngine = container.adBlockEngine,
                                     blockPopups = webViewBlockPopups,
-                                    onDone = { navController.popBackStack() },
-                                    onBack = { navController.popBackStack() }
+                                    onDone = {
+                                        navController.previousBackStackEntry?.savedStateHandle?.set(
+                                            "webview_resolved_nonce",
+                                            System.currentTimeMillis()
+                                        )
+                                        navController.popBackStack()
+                                    },
+                                    onBack = {
+                                        navController.previousBackStackEntry?.savedStateHandle?.set(
+                                            "webview_resolved_nonce",
+                                            System.currentTimeMillis()
+                                        )
+                                        navController.popBackStack()
+                                    }
                                 )
                             }
 
@@ -836,13 +863,6 @@ private fun ZorakHqsAppRoot(
                                 val route = entry.toRoute<LegalRoute>()
                                 LegalScreen(
                                     initialTab = route.initialTab,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-
-                            composable<SupportDeveloperRoute> {
-                                SupportDeveloperScreen(
-                                    preferences = container.preferences,
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -882,6 +902,15 @@ private fun ZorakHqsAppRoot(
                                         startPage = route.startPage
                                     )
                                 )
+                                val webViewResolvedNonce by entry.savedStateHandle
+                                    .getStateFlow("webview_resolved_nonce", 0L)
+                                    .collectAsStateWithLifecycle()
+                                LaunchedEffect(webViewResolvedNonce) {
+                                    if (webViewResolvedNonce > 0L) {
+                                        entry.savedStateHandle["webview_resolved_nonce"] = 0L
+                                        vm.onWebViewChallengeResolved()
+                                    }
+                                }
                                 ReaderScreen(
                                     viewModel = vm,
                                     volumeKeyEvents = volumeKeyEvents,

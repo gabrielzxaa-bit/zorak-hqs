@@ -74,6 +74,8 @@ import com.example.data.local.ReadingHistoryEntity
 import com.example.ui.components.AdultContentBadge
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.MangaCoverImage
+import com.example.ui.components.NewChaptersBadge
+import com.example.ui.components.newChaptersAccentColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -303,8 +305,8 @@ fun UpdatesHistoryScreen(
                                 Card(
                                     shape = MaterialTheme.shapes.medium,
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                    border = BorderStroke(1.5.dp, newChaptersAccentColor().copy(alpha = 0.88f)),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { onOpenManga(item.mangaId) }
@@ -352,20 +354,13 @@ fun UpdatesHistoryScreen(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.tertiary,
-                                                shape = RoundedCornerShape(8.dp),
+                                            NewChaptersBadge(
+                                                count = item.newChaptersCount,
+                                                compact = true,
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
                                                     .padding(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (item.newChaptersCount > 99) "+99" else "+${item.newChaptersCount}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.onTertiary,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                                            )
                                             if (item.isAdult) {
                                                 AdultContentBadge(
                                                     modifier = Modifier
@@ -472,7 +467,7 @@ fun UpdatesHistoryScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${latest.chapterTitle} • Pág. ${latest.pageIndex + 1}",
+                                            text = "${latest.chapterTitle} • Pág. ${latest.lastPageIndex + 1}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                                             maxLines = 1,
@@ -480,7 +475,7 @@ fun UpdatesHistoryScreen(
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Button(
-                                            onClick = { onOpenReader(latest.mangaId, latest.chapterId, latest.pageIndex) },
+                                            onClick = { onOpenReader(latest.mangaId, latest.chapterId, latest.lastPageIndex) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MaterialTheme.colorScheme.tertiary,
                                                 contentColor = MaterialTheme.colorScheme.onTertiary
@@ -615,7 +610,7 @@ fun UpdatesHistoryScreen(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenReader(item.mangaId, item.chapterId, item.pageIndex) }
+                                    .clickable { onOpenReader(item.mangaId, item.chapterId, item.lastPageIndex) }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -647,14 +642,14 @@ fun UpdatesHistoryScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${item.chapterTitle} • Pág. ${item.pageIndex + 1}",
+                                            text = "${item.chapterTitle} • Pág. ${item.lastPageIndex + 1}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = formatTimestamp(item.readAt),
+                                            text = formatTimestamp(item.lastReadAt),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
@@ -670,7 +665,7 @@ fun UpdatesHistoryScreen(
                                         color = MaterialTheme.colorScheme.primaryContainer,
                                         shape = MaterialTheme.shapes.small
                                     ) {
-                                        IconButton(onClick = { onOpenReader(item.mangaId, item.chapterId, item.pageIndex) }) {
+                                        IconButton(onClick = { onOpenReader(item.mangaId, item.chapterId, item.lastPageIndex) }) {
                                             Icon(
                                                 imageVector = Icons.Default.PlayArrow,
                                                 contentDescription = "Continuar leitura",

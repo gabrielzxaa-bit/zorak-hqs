@@ -17,12 +17,6 @@
     "version": 1,
     "url": "https://raw.githubusercontent.com/gabrielzxaa-bit/zorak-hqs/main/adblock-hosts.txt"
   },
-  "donation": {
-    "pixKey": "02364a25-ffac-492b-b03a-bfc9159e4559",
-    "pixKeyType": "Chave Aleatória",
-    "recipientName": "Gabriel",
-    "city": "SAO PAULO"
-  },
   "ranking": {
     "enabled": true,
     "apiBaseUrl": "https://zorak-ranking-api.gabrielzxaa.workers.dev"

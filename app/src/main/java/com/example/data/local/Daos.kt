@@ -9,7 +9,16 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MangaDao {
-    @Query("SELECT * FROM mangas WHERE inLibrary = 1 ORDER BY lastUpdatedAt DESC, title ASC")
+    @Query(
+        """
+        SELECT * FROM mangas
+        WHERE inLibrary = 1
+        ORDER BY CASE WHEN newChaptersCount > 0 THEN 0 ELSE 1 END ASC,
+                 lastNewChapterAt DESC,
+                 lastUpdatedAt DESC,
+                 title ASC
+        """
+    )
     fun observeLibrary(): Flow<List<MangaEntity>>
 
     @Query("SELECT * FROM mangas WHERE inLibrary = 1")
@@ -71,6 +80,19 @@ interface MangaDao {
         downloadedCount: Int
     )
 
+    @Query(
+        "UPDATE mangas SET newChaptersCount = :newChaptersCount, lastNewChapterAt = :lastNewChapterAt " +
+            "WHERE id = :mangaId"
+    )
+    suspend fun updateNewChaptersState(
+        mangaId: String,
+        newChaptersCount: Int,
+        lastNewChapterAt: Long
+    )
+
+    @Query("UPDATE mangas SET newChaptersCount = 0, lastNewChapterAt = 0 WHERE id = :mangaId")
+    suspend fun clearNewChapters(mangaId: String)
+
     @Query("SELECT id FROM mangas WHERE isAdult = 1")
     fun observeAdultMangaIds(): Flow<List<String>>
 
@@ -115,6 +137,9 @@ interface ChapterDao {
 
     @Query("UPDATE chapters SET isRead = :isRead, isNew = :isNew WHERE id = :chapterId")
     suspend fun restoreChapterReadState(chapterId: String, isRead: Boolean, isNew: Boolean)
+
+    @Query("UPDATE chapters SET isNew = 0 WHERE mangaId = :mangaId")
+    suspend fun clearNewFlagForManga(mangaId: String)
 
     @Query(
         """
@@ -177,7 +202,7 @@ interface ChapterDao {
         SELECT c.mangaId AS mangaId, COUNT(*) AS newCount
         FROM chapters c
         INNER JOIN mangas m ON c.mangaId = m.id
-        WHERE m.inLibrary = 1 AND c.isNew = 1 AND c.isRead = 0
+        WHERE m.inLibrary = 1 AND m.reading_status != 'DROPPED' AND c.isNew = 1 AND c.isRead = 0
         GROUP BY c.mangaId
         """
     )
@@ -195,7 +220,7 @@ interface ChapterDao {
                m.isAdult AS isAdult
         FROM chapters c
         INNER JOIN mangas m ON c.mangaId = m.id
-        WHERE m.inLibrary = 1 AND c.isNew = 1 AND c.isRead = 0
+        WHERE m.inLibrary = 1 AND m.reading_status != 'DROPPED' AND c.isNew = 1 AND c.isRead = 0
         GROUP BY c.mangaId
         HAVING COUNT(*) > 0
         ORDER BY MAX(c.discoveredAt) DESC, MAX(c.uploadedAt) DESC, m.title ASC
@@ -330,24 +355,24 @@ interface SourceConfigDao {
 }
 
 @Dao
-interface HistoryDao {
-    @Query("SELECT * FROM reading_history ORDER BY readAt DESC, mangaId ASC LIMIT 100")
+interface ReadingHistoryDao {
+    @Query("SELECT * FROM reading_history ORDER BY lastReadAt DESC, mangaId ASC")
     fun observeHistory(): Flow<List<ReadingHistoryEntity>>
 
-    @Query("SELECT * FROM reading_history ORDER BY readAt DESC, mangaId ASC")
+    @Query("SELECT * FROM reading_history ORDER BY lastReadAt DESC, mangaId ASC")
     suspend fun getAllHistory(): List<ReadingHistoryEntity>
 
-    @Query("SELECT * FROM reading_history ORDER BY readAt DESC, mangaId ASC LIMIT 1")
+    @Query("SELECT * FROM reading_history ORDER BY lastReadAt DESC, mangaId ASC LIMIT 1")
     fun observeLatestRead(): Flow<ReadingHistoryEntity?>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertHistory(entry: ReadingHistoryEntity)
+    suspend fun upsert(entry: ReadingHistoryEntity)
 
     @Query("DELETE FROM reading_history WHERE mangaId = :mangaId")
-    suspend fun deleteHistoryForManga(mangaId: String)
+    suspend fun deleteByMangaId(mangaId: String)
 
     @Query("DELETE FROM reading_history")
-    suspend fun clearHistory()
+    suspend fun clearAll()
 }
 
 @Dao

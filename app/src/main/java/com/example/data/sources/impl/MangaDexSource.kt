@@ -308,7 +308,8 @@ class MangaDexSource(
 
         val pageHeaders = mapOf(
             "Referer" to "https://mangadex.org/",
-            "User-Agent" to API_USER_AGENT
+            "User-Agent" to API_USER_AGENT,
+            "Accept" to NetworkClient.IMAGE_ACCEPT_HEADER
         )
         val primary = if (dataFiles.isNotEmpty()) "data" to dataFiles else "data-saver" to dataSaverFiles
         val count = primary.second.size

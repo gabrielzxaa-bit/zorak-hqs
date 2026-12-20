@@ -46,7 +46,8 @@ class NexusToonsSource(
     )
 
     private val imageHeaders: Map<String, String> = mapOf(
-        "Referer" to "${this.baseUrl}/"
+        "Referer" to "${this.baseUrl}/",
+        "Accept" to NetworkClient.IMAGE_ACCEPT_HEADER
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -206,11 +207,17 @@ class NexusToonsSource(
             .map { it.second }
             .distinct()
 
+        val pageHeaders = NetworkClient.buildImageHeaders(
+            baseHeaders = imageHeaders,
+            refererFallback = "$baseUrl/",
+            userAgent = networkClient.effectiveUserAgent(),
+            includeAdBlockBypass = false
+        )
         orderedUrls.mapIndexed { idx, imgUrl ->
             SourcePage(
                 index = idx,
                 imageUrl = imgUrl,
-                headers = imageHeaders
+                headers = pageHeaders
             )
         }
     }

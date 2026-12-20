@@ -37,6 +37,7 @@ class AdBlockEngine(
     private val remoteHosts = HashSet<String>()
     private val userBlacklist = HashSet<String>()
     private val userWhitelist = HashSet<String>()
+    private val protectedContentHosts = HashSet<String>()
     private val mergedBlockedHosts = HashSet<String>()
 
     @Volatile
@@ -50,6 +51,7 @@ class AdBlockEngine(
 
     init {
         lock.write {
+            DEFAULT_PROTECTED_HOSTS.mapNotNullTo(protectedContentHosts) { normalizeDomain(it) }
             initialDefaultHosts.mapNotNullTo(defaultHosts) { normalizeDomain(it) }
             initialRemoteHosts.mapNotNullTo(remoteHosts) { normalizeDomain(it) }
             initialBlacklist.mapNotNullTo(userBlacklist) { normalizeDomain(it) }
@@ -140,11 +142,33 @@ class AdBlockEngine(
         return updated
     }
 
+    fun registerProtectedHost(rawHostOrUrl: String?) {
+        if (rawHostOrUrl.isNullOrBlank()) return
+        val normalized = normalizeDomain(rawHostOrUrl) ?: return
+        lock.write {
+            protectedContentHosts.add(normalized)
+        }
+    }
+
+    fun registerProtectedHosts(hostsOrUrls: Collection<String>) {
+        val normalized = hostsOrUrls.mapNotNull { normalizeDomain(it) }
+        if (normalized.isEmpty()) return
+        lock.write {
+            protectedContentHosts.addAll(normalized)
+        }
+    }
+
+    fun isProtectedContentHost(rawHost: String?): Boolean {
+        if (rawHost.isNullOrBlank()) return false
+        val host = normalizeDomain(rawHost) ?: return false
+        return lock.read { matchesDomainSet(host, protectedContentHosts) }
+    }
+
     fun shouldBlockHost(rawHost: String?): Boolean {
         if (!isEnabled || rawHost.isNullOrBlank()) return false
         val host = normalizeDomain(rawHost) ?: return false
         return lock.read {
-            if (matchesDomainSet(host, userWhitelist)) {
+            if (matchesDomainSet(host, userWhitelist) || matchesDomainSet(host, protectedContentHosts)) {
                 false
             } else {
                 matchesDomainSet(host, mergedBlockedHosts)
@@ -181,6 +205,16 @@ class AdBlockEngine(
     companion object {
         const val DEFAULT_HOSTS_ASSET_PATH = "adblock/default_hosts.txt"
         private const val REMOTE_HOSTS_FILENAME = "remote_hosts.txt"
+
+        private val DEFAULT_PROTECTED_HOSTS = setOf(
+            "mangadex.org",
+            "mangadex.network",
+            "uploads.mangadex.org",
+            "nexustoons.com",
+            "nx-toons.xyz",
+            "mangalivre.to",
+            "challenges.cloudflare.com"
+        )
 
         private val IGNORED_HOST_TOKENS = setOf(
             "localhost",

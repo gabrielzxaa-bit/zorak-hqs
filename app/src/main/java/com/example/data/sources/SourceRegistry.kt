@@ -38,7 +38,7 @@ class SourceRegistry(
         isLenient = true
     }
 
-    private val nativeSources: Map<String, MangaSource> = linkedMapOf(
+    private val nativeSources: MutableMap<String, MangaSource> = linkedMapOf(
         MangaDexSource.SOURCE_ID to MangaDexSource(
             networkClient = networkClient,
             preferredLanguageProvider = preferredLanguageProvider,
@@ -46,6 +46,11 @@ class SourceRegistry(
         ),
         NexusToonsSource.SOURCE_ID to NexusToonsSource(networkClient)
     )
+
+    @androidx.annotation.VisibleForTesting
+    internal fun registerTestSource(source: MangaSource) {
+        nativeSources[source.id] = source
+    }
 
     private val _registeredSources = MutableStateFlow<List<RegisteredSource>>(emptyList())
     val registeredSources: StateFlow<List<RegisteredSource>> = _registeredSources.asStateFlow()
@@ -110,6 +115,9 @@ class SourceRegistry(
             source?.let { RegisteredSource(config = config, source = it) }
         }
         _registeredSources.value = built
+        networkClient.adBlockEngine.registerProtectedHosts(
+            built.mapNotNull { it.source.baseUrl.takeIf { url -> url.isNotBlank() } }
+        )
     }
 
     fun getSourceById(sourceId: String): MangaSource? {
@@ -130,6 +138,10 @@ class SourceRegistry(
 
     fun getSourceHeaders(sourceId: String): Map<String, String> =
         getSourceById(sourceId)?.headers.orEmpty()
+
+    internal val adBlockEngine get() = networkClient.adBlockEngine
+
+    internal fun effectiveUserAgent(): String = networkClient.effectiveUserAgent()
 
     fun getActiveSources(): List<RegisteredSource> =
         _registeredSources.value.filter { it.config.enabled }
