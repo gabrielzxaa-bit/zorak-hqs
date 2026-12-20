@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "app": {
-    "versionCode": 10402,
-    "versionName": "1.4.2",
-    "mandatory": false,
-    "changelog": "Melhorias de desempenho, correções e atualização de compatibilidade.",
-    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.4.2/zorak-hqs-v1.4.2.apk",
-    "sha256": "6687f5f522d7ee21a4662b69f0c46b3ad84855aa6715dfd2f7fef04009a4a4c5"
+    "versionCode": 10500,
+    "versionName": "1.5.0",
+    "mandatory": true,
+    "changelog": "Correcao de abertura de capitulos no leitor, destaque de capitulos novos no topo, historico de leitura e remocao de doacao via Pix",
+    "apkUrl": "https://github.com/gabrielzxaa-bit/zorak-hqs/releases/download/v1.5.0/zorak-hqs-v1.5.0.apk",
+    "sha256": "cfb73c3a35ec6c2a97e4960e581778ec4a60cd761f935f5919dfd6a03fdce612"
   },
   "sources": {
     "version": 1,
